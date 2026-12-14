@@ -21,6 +21,8 @@ and the other way round. Differences, all restore-only:
   - the CPU model can be chosen (the atomic CPU is built exactly as in the
     generator);
   - caches are added for timing CPUs, as in starter_fs.py;
+  - the CPUs get QEMU's MPIDR affinities (set_cpu_affinities) and the size of
+    WormCacheQFlex's STLB (L2_TLB_ENTRIES); neither is in a checkpoint;
   - the counter frequency comes from the checkpoint (the generator keeps
     62.5 MHz, which is only the default value of the template).
 
@@ -129,6 +131,12 @@ SVE_VL_QUADWORDS = 16
 # (target/arm/tcg/cpu64.c: sme_vq.supported = SVE_VQ_POW2_MAP) and enables
 # them all by default. gem5 must offer the same maximum.
 SME_VL_QUADWORDS = 16
+
+# Shared L2 TLB of each CPU: the size of WormCacheQFlex's STLB (STLB_SET x
+# STLB_ASSO in qflex's templates/parameter.rs.j2), so that the entries of a
+# snapshot fit in it (see qflex_restore.py --restore-tlb-state).
+L2_TLB_ENTRIES = 4096
+L2_TLB_ASSOC = 4
 
 # Kernel command line, only used when gem5 boots a kernel (see above).
 # One option per line:
@@ -555,6 +563,13 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
             system, num_cores, args.cpu_freq, "1.0V", cpu_class, l1i, l1d, l2
         )
     system.cpu_cluster = [cluster]
+
+    # WormCacheQFlex does not model the partial translations (table walks)
+    # that gem5 can keep in the L2 TLB: do not cache them.
+    for cpu in cluster.cpus:
+        cpu.mmu.l2_shared.size = L2_TLB_ENTRIES
+        cpu.mmu.l2_shared.assoc = L2_TLB_ASSOC
+        cpu.mmu.l2_shared.partial_levels = []
 
     # 9. CPU features (see make_release): on a restore, reduced to those of
     # the checkpoint's ID registers.
