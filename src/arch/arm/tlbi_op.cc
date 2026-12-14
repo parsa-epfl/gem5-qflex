@@ -156,7 +156,9 @@ TLBIASID::operator()(ThreadContext* tc)
 bool
 TLBIASID::matchEntry(TlbEntry* te, vmid_t vmid) const
 {
-    return te->valid && te->asid == asid &&
+    // Global entries keep the ASID that was running when they were walked,
+    // but a TLBI by ASID only applies to non-global entries.
+    return te->valid && !te->global && te->asid == asid &&
         ss == te->ss &&
         te->checkRegime(targetRegime) &&
         (te->vmid == vmid || !el2Enabled || !useVMID(targetRegime));
