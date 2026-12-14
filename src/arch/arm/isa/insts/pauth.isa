@@ -42,12 +42,14 @@ let {{
     decoder_output = ""
     exec_output = ""
 
+    # Without FEAT_PAuth the hint instructions are NOPs. They still have to
+    # write their (unchanged) destination: returning early would leave the
+    # register the O3 CPU renamed it to without a value.
     def pacEnabledCode(hint):
         if hint:
             code = """
-                if (!HaveExt(xc->tcBase(), ArmExtension::FEAT_PAuth)) {
-                    return NoFault;
-                }
+                uint64_t res = XDest;
+                if (HaveExt(xc->tcBase(), ArmExtension::FEAT_PAuth))
                 """
         else:
             code = """
@@ -55,6 +57,7 @@ let {{
                     return std::make_shared<UndefinedInstruction>(
                         machInst, true);
                 }
+                uint64_t res;
                 """
         return code
 
@@ -62,8 +65,6 @@ let {{
         global header_output, decoder_output, exec_output
         pac_code = '''
             %(enabled)s
-
-            uint64_t res;
             fault = %(op)s(xc->tcBase(), %(op1)s, %(op2)s, &res);
             XDest = res;
             '''
@@ -89,7 +90,6 @@ let {{
         templateBase = "XPauthOpRegReg"
 
         code = pacEnabledCode(hint) + """
-            uint64_t res;
             stripPAC(xc->tcBase(), XDest, data, &res);
             XDest = res;
             """
