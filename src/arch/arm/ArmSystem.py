@@ -389,6 +389,14 @@ class ArmSystem(System):
     release = Param.ArmRelease(ArmDefaultRelease(), "Arm Release")
 
     multi_proc = Param.Bool(True, "Multiprocessor system?")
+    cpu_affinities = VectorParam.UInt64(
+        [],
+        "MPIDR affinity of each CPU, indexed by cpu_id (Aff0 in bits 7:0, "
+        "Aff1 in 15:8, Aff2 in 23:16, as in the reg of a device tree cpu "
+        "node). Empty: computed by getAffinity() (Aff0 = cpu_id, Aff1 = "
+        "socket_id). Used to restore a guest booted on a machine that "
+        "numbers its CPUs differently, e.g. QEMU virt (clusters of 16).",
+    )
     gic_cpu_addr = Param.Addr(0, "Addres of the GIC CPU interface")
     reset_addr = Param.Addr(0x0, "Reset address (ARMv8)")
     auto_reset_addr = Param.Bool(

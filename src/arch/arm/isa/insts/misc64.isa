@@ -225,6 +225,34 @@ let {{
     exec_output += DvmInitiateAcc.subst(dsbShareableIop)
     exec_output += DvmCompleteAcc.subst(dsbShareableIop)
 
+    # DSB with the nXS qualifier (FEAT_XS): same barriers, undefined if the
+    # release does not have the extension (decoded with op2 = 0b001 in
+    # decodeBarriers).
+    xsCheckCode = '''
+        if (!HaveExt(xc->tcBase(), ArmExtension::FEAT_XS)) {
+            return std::make_shared<UndefinedInstruction>(machInst, true);
+        }
+    '''
+    dsbLocalNxsIop = ArmInstObjParams("dsb", "Dsb64LocalNxs", "DsbOp64",
+                                      xsCheckCode,
+                                      ['IsReadBarrier', 'IsWriteBarrier',
+                                       'IsSerializeAfter'])
+    header_output += ImmOp64Declare.subst(dsbLocalNxsIop)
+    decoder_output += ImmOp64Constructor.subst(dsbLocalNxsIop)
+    exec_output += BasicExecute.subst(dsbLocalNxsIop)
+
+    dsbShareableNxsIop = ArmInstObjParams("dsb", "Dsb64ShareableNxs",
+                                          "DsbOp64",
+                                          { "code" : xsCheckCode,
+                                            "dvm_code" : dvmCode },
+                                          ['IsReadBarrier', 'IsWriteBarrier',
+                                           'IsSerializeAfter'])
+    header_output += DvmDeclare.subst(dsbShareableNxsIop)
+    decoder_output += DvmConstructor.subst(dsbShareableNxsIop)
+    exec_output += BasicExecute.subst(dsbShareableNxsIop)
+    exec_output += DvmInitiateAcc.subst(dsbShareableNxsIop)
+    exec_output += DvmCompleteAcc.subst(dsbShareableNxsIop)
+
     dmbIop = ArmInstObjParams("dmb", "Dmb64", "ArmStaticInst", "",
                               ['IsReadBarrier', 'IsWriteBarrier'])
     header_output += BasicDeclare.subst(dmbIop)

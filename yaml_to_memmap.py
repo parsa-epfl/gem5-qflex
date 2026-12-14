@@ -376,6 +376,8 @@ def extract_cpu_info(root: Dict) -> Dict:
         - num_cores: Number of CPU cores
         - cpu_model: CPU model string (e.g., "cortex-a57")
         - release: ARM architecture release (e.g., "armv8")
+        - affinities: MPIDR affinity of each CPU (hex strings), in CPU index
+          order (see below)
     """
     cpus_node = root.get('cpus', {})
     if not cpus_node or not isinstance(cpus_node, dict):
@@ -383,11 +385,28 @@ def extract_cpu_info(root: Dict) -> Dict:
     
     cpu_count = 0
     cpu_model = None
-    
+    affinities = []
+
+    # The 'reg' of a cpu node is the CPU's MPIDR affinity (Aff0 in bits 7:0,
+    # Aff1 in 15:8, Aff2 in 23:16, Aff3 in 39:32), in #address-cells cells of
+    # the cpus node. The guest kernel read these at boot and addresses CPUs
+    # with them (IPIs, SPI routing, redistributors), so gem5 must give its
+    # CPUs the same ones (ArmSystem.cpu_affinities, set by qflex_system.py).
+    cpus_ac_list = get_int_list(cpus_node, '#address-cells')
+    cpus_ac = cpus_ac_list[0] if cpus_ac_list else 1
+
     # Count CPU nodes and extract model from first CPU
     for node_name, node_data in cpus_node.items():
         if node_name.startswith('cpu@') and isinstance(node_data, dict):
             cpu_count += 1
+            reg = get_int_list(node_data, 'reg')
+            if len(reg) != cpus_ac:
+                raise ValueError(f"cpus/{node_name}: reg {reg} should have "
+                                 f"{cpus_ac} cell(s)")
+            value = 0
+            for cell in reg:
+                value = (value << 32) | cell
+            affinities.append(value)
             
             # Get compatible string from first CPU
             if cpu_model is None:
@@ -400,6 +419,12 @@ def extract_cpu_info(root: Dict) -> Dict:
     
     if cpu_count == 0:
         return {}
+
+    # CPU index order: QEMU gives CPU i the affinity arm_cpu_mp_affinity(i)
+    # (Aff1 = i / 16, Aff0 = i % 16 with a GICv3), which grows with i, so the
+    # affinities sorted are in CPU index order. QPoints/scripts/convert.py
+    # checks that the MPIDR of each CPU in the snapshot equals this list.
+    affinities.sort()
     
     # Determine ARM release from CPU model
     release = "armv8"  # Default to ARMv8
@@ -415,6 +440,7 @@ def extract_cpu_info(root: Dict) -> Dict:
         'num_cores': cpu_count,
         'cpu_model': cpu_model if cpu_model else "cortex-a57",
         'release': release,
+        'affinities': [hex(a) for a in affinities],
     }
 
 
@@ -470,12 +496,20 @@ def yaml_to_memmap(yaml_data: List[Dict], virtio_indices: Optional[List[int]] = 
                 continue  # Skip non-node properties
             
             # ---- Memory (DRAM) ----
+            # base: where the RAM starts. size: how much RAM the machine has
+            # (QEMU's -m); gem5 builds the same amount (qflex_system.py).
+            # max_size: the largest RAM the platform's address map allows.
             device_type = get_string_list(node_data, 'device_type')
             if 'memory' in device_type or node_name.startswith('memory@'):
                 reg = decode_reg(node_data, parent_ac, parent_sc)
                 if reg:
+                    if len(reg) != 1:
+                        raise ValueError(
+                            f"{node_name}: {len(reg)} RAM ranges, gem5's "
+                            "QFlex machine supports one")
                     memmap['dram'] = {
                         'base': hex(reg[0][0]),
+                        'size': format_size(reg[0][1]),
                         'max_size': '255GiB',
                     }
             

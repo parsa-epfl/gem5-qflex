@@ -101,8 +101,9 @@ def parse_args():
     parser.add_argument(
         "--mem-size",
         type=str,
-        default="8GiB",
-        help="Physical memory size (default: 8GiB)",
+        default=None,
+        help="Physical memory size. The device tree decides; if given, it "
+        "must match the device tree (same rule as qflex_system.py).",
     )
     parser.add_argument(
         "--mem-channels",
@@ -220,17 +221,48 @@ num_cores = cpu_info.get('num_cores', 2)
 cpu_model = cpu_info.get('cpu_model', 'cortex-a57')
 arm_release = cpu_info.get('release', 'armv8')
 
+# RAM size from the device tree's memory node, as in qflex_system.py
+# (ram_size): --mem-size is optional and must match it.
+from m5.util.convert import toMemorySize
+dram = memmap_cfg.get('dram', {})
+if 'size' not in dram:
+    print(f"\nERROR: no memory node with a size in {args.yaml}")
+    sys.exit(1)
+if args.mem_size is not None and \
+        toMemorySize(args.mem_size) != toMemorySize(dram['size']):
+    print(f"\nERROR: --mem-size {args.mem_size} does not match the device "
+          f"tree ({dram['size']} in {args.yaml})")
+    sys.exit(1)
+args.mem_size = dram['size']
+
 print(f"  CPU cores: {num_cores}")
-print(f"  CPU model: {cpu_model}")
-print(f"  ARM release: {arm_release}")
+print(f"  RAM: {args.mem_size} at {dram['base']}")
 
 # ============================================================================
 # Step 2: Create QFlex platform with memmap
 # ============================================================================
 print("\n[Step 2] Creating QFlex platform...")
 
+# Look for kernel (optional, can boot from disk via UEFI).
+# Done before creating the workload: ArmFsLinux needs the kernel's
+# symbols (it panics on __udelay without them), so when no kernel is
+# found the generic ARM full-system workload is used instead.
+kernel_path = None
+if os.path.exists(args.kernel):
+    kernel_path = args.kernel
+else:
+    kernel_search_paths = [
+        f'binaries/{args.kernel}',
+        f'gem5/binaries/{args.kernel}',
+    ]
+    for kpath in kernel_search_paths:
+        if os.path.exists(kpath):
+            kernel_path = kpath
+            break
+
 # Create workload
-workload = ArmFsLinux()
+workload = ArmFsLinux() if kernel_path else ArmFsWorkload()
+print(f"  Workload: {type(workload).__name__}")
 
 # Create system with QFlex platform
 system = devices.SimpleSystem(
@@ -240,6 +272,11 @@ system = devices.SimpleSystem(
     workload=workload,
     platform=QFlex_GICv3(memmap=memmap_cfg),  # Pass memmap dict
 )
+system.phys_addr_range_64 = 48
+system.have_large_asid_64 = True
+system.realview.sys_counter.freqs = [62_500_000]
+system.sve_vl = 16
+system.sme_vl = 16
 
 print(f"  Platform: QFlex_GICv3 with QEMU virt memory map")
 print(f"  Memory mode: atomic")
@@ -332,13 +369,8 @@ print(f"  {num_cores} x AtomicSimpleCPU @ {args.cpu_freq}")
 # Configure ARM release and remove SECURITY/VIRTUALIZATION
 print(f"\n[Step 7] Configuring ARM release...")
 
-# Create ARM release object based on extracted info
-if arm_release == "armv8":
-    release = Armv8()
-elif arm_release == "armv8.2":
-    release = Armv82()
-else:
-    release = Armv8()  # Default fallback
+# Same release as qflex_system.py (the id-overrides file is generated from it)
+release = ArmAllRelease()
 
 # Remove SECURITY and VIRTUALIZATION extensions
 release.remove(ArmExtension("SECURITY"))
@@ -379,21 +411,7 @@ system.m5ops_base = 0x10010000
 # else:
 #     print(f"  Bootloader not found (checkpoint will work without it)")
 
-# Look for kernel (optional, can boot from disk via UEFI)
-
-kernel_path = None
-if os.path.exists(args.kernel):
-    kernel_path = args.kernel
-else:
-    kernel_search_paths = [
-        f'binaries/{args.kernel}',
-        f'gem5/binaries/{args.kernel}',
-    ]
-    for kpath in kernel_search_paths:
-        if os.path.exists(kpath):
-            kernel_path = kpath
-            break
-
+# kernel_path is resolved in Step 2 (it decides the workload type).
 if kernel_path:
     print(f"  Using kernel: {kernel_path}")
     system.workload.object_file = kernel_path

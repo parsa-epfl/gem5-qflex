@@ -1968,9 +1968,20 @@ class QFlex_Virt_Base(RealView):
         self.fixed_clock24MHz.voltage_domain = self.io_voltage
 
         # Create components with parsed values
-        self.bootmem = SimpleMemory(
+        # The boot flash. QEMU virt has two CFI flash banks from boot_base:
+        # virt.flash0 (the firmware) and virt.flash1 (the EFI variables).
+        # One CfiMemory covers both, so the flash stays one memory store
+        # (store0), which parallel-qemu fills with the two banks. The
+        # parameters are those of QEMU's pflash_cfi01 devices
+        # (virt_flash_create1() in hw/arm/virt.c): Intel command set,
+        # 256 KiB sectors, a 4-byte bank of two 16-bit chips, ids 0x89/0x18.
+        self.bootmem = CfiMemory(
             range=AddrRange(v["boot_base"], size=v["boot_size"]),
             conf_table_reported=False,
+            vendor_id=0x89,
+            device_id=0x18,
+            blk_size=256 * 1024,
+            bank_width=4,
         )
         self._mem_regions = [AddrRange(v["dram_base"], size=v["dram_size"])]
         self._off_chip_ranges = v["off_chip_ranges"]
@@ -2019,8 +2030,11 @@ class QFlex_Virt_Base(RealView):
         self.gic.redist_addr = v["gic_redist_addr"]
         self.gic.cpu_max = v["gic_cpu_max"]
         self.gic.redist_is_stride = v["gic_redist_is_stride"]
+        # ITS only if QEMU's machine had one (its=on): the guest only knows
+        # the devices of its device tree. The --gem5 profile boots QEMU with
+        # its=off, so the YAML has no ITS node and gem5 has no ITS either.
         if v["gic_its_addr"] is not None:
-            self.gic.its.pio_addr = v["gic_its_addr"]
+            self.gic.its = Gicv3Its(pio_addr=v["gic_its_addr"])
         if v["gic_cpu_addr"] is not None:
             self.gic.cpu_addr = v["gic_cpu_addr"]
 
@@ -2315,11 +2329,15 @@ class QFlex_GICv3(QFlex_Virt_Base):
         redist_addr=0,
         maint_int=ArmPPI(num=25),
         gicv4=False,
-        its=Gicv3Its(pio_addr=0),
+        # Created by QFlex_Virt_Base.__init__ when the YAML has an ITS.
+        its=NULL,
     )
 
     def _on_chip_devices(self):
-        return super()._on_chip_devices() + [self.gic, self.gic.its]
+        devices = super()._on_chip_devices() + [self.gic]
+        if self.gic.its != NULL:
+            devices.append(self.gic.its)
+        return devices
 
     def setupBootLoader(self, cur_sys, loc, boot_loader=None):
         if boot_loader is None:

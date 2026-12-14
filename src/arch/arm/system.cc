@@ -44,6 +44,7 @@
 
 #include "arch/arm/fs_workload.hh"
 #include "arch/arm/semihosting.hh"
+#include "base/bitfield.hh"
 #include "base/loader/object_file.hh"
 #include "base/loader/symtab.hh"
 #include "cpu/thread_context.hh"
@@ -82,8 +83,22 @@ ArmSystem::ArmSystem(const Params &p)
       _smeVL(p.sme_vl),
       semihosting(p.semihosting),
       release(p.release),
+      _cpuAffinities(p.cpu_affinities),
       multiProc(p.multi_proc)
 {
+    // cpu_affinities: Aff0-Aff2 only (getAffinity() has no Aff3), and one
+    // affinity per CPU (the GIC finds a CPU by its affinity).
+    for (size_t i = 0; i < _cpuAffinities.size(); i++) {
+        fatal_if(_cpuAffinities[i] & ~mask(24),
+                 "cpu_affinities[%d] = %#x: only Aff0-Aff2 are supported\n",
+                 i, _cpuAffinities[i]);
+        for (size_t j = 0; j < i; j++) {
+            fatal_if(_cpuAffinities[j] == _cpuAffinities[i],
+                     "cpu_affinities: CPUs %d and %d have the same "
+                     "affinity %#x\n", j, i, _cpuAffinities[i]);
+        }
+    }
+
     if (p.auto_reset_addr) {
         _resetAddr = workload->getEntry();
     } else {

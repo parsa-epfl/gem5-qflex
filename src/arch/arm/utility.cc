@@ -222,6 +222,24 @@ Affinity
 getAffinity(ArmSystem *arm_sys, ThreadContext *tc)
 {
     Affinity aff = 0;
+
+    // Affinities given by the configuration (ArmSystem.cpu_affinities),
+    // e.g. those of the QEMU machine a restored guest booted on. Every user
+    // of the affinity goes through this function: MPIDR (getMPIDR), the
+    // GICv3 redistributors (GICR_TYPER, SPI routing, SGI targets).
+    const auto &affinities = arm_sys->cpuAffinities();
+    if (!affinities.empty()) {
+        const size_t cpu = tc->cpuId();
+        panic_if(cpu >= affinities.size(),
+                 "cpu_affinities has %d entries, none for CPU %d\n",
+                 affinities.size(), cpu);
+        const uint64_t a = affinities[cpu];
+        aff.aff0 = bits(a, 7, 0);
+        aff.aff1 = bits(a, 15, 8);
+        aff.aff2 = bits(a, 23, 16);
+        return aff;
+    }
+
     aff.aff0 = getAff0(arm_sys, tc);
     aff.aff1 = getAff1(arm_sys, tc);
     aff.aff2 = getAff2(arm_sys, tc);

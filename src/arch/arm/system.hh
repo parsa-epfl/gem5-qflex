@@ -143,6 +143,12 @@ class ArmSystem : public System
      */
     const ArmRelease *release;
 
+    /**
+     * MPIDR affinity of each CPU, indexed by cpu_id (cpu_affinities
+     * parameter). Empty: getAffinity() computes it.
+     */
+    const std::vector<uint64_t> _cpuAffinities;
+
   public:
     static constexpr Addr PageBytes = ArmISA::PageBytes;
     static constexpr Addr PageShift = ArmISA::PageShift;
@@ -155,6 +161,13 @@ class ArmSystem : public System
     bool multiProc;
 
     const ArmRelease* releaseFS() const { return release; }
+
+    /** CPU affinities given by the configuration (empty: none) */
+    const std::vector<uint64_t> &
+    cpuAffinities() const
+    {
+        return _cpuAffinities;
+    }
 
     bool has(ArmExtension ext) const { return release->has(ext); }
 

@@ -259,13 +259,17 @@ namespace Aarch64
 
         switch (op2) {
           case 0x1:
+            // DSB <option>nXS (FEAT_XS): CRm<1:0> must be 0b10, the other
+            // encodings are unallocated.
+            if (bits(crm, 1, 0) != 0x2)
+                return new Unknown64(machInst);
             switch (bits(crm, 3, 2)) {
               case 0x1: // Non-Shareable
-                return new Dsb64Local(machInst, crm);
+                return new Dsb64LocalNxs(machInst, crm);
               case 0x0: // OuterShareable
               case 0x2: // InnerShareable
               case 0x3: // FullSystem
-                return new Dsb64Shareable(
+                return new Dsb64ShareableNxs(
                     machInst, crm, dvmEnabled);
               default:
                 GEM5_UNREACHABLE;

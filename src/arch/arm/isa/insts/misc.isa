@@ -786,7 +786,15 @@ let {{
     decoder_output += BasicConstructor64.subst(wfe64Iop)
     exec_output += BasicExecute.subst(wfe64Iop)
 
-    wfetCode = wfeCode % {
+    # WFET and WFIT (FEAT_WFxT): undefined if the release does not have the
+    # extension, as for PAuth (pauth.isa). The decoder creates them
+    # unconditionally.
+    wfxtCheckCode = '''
+        if (!HaveExt(xc->tcBase(), ArmExtension::FEAT_WFxT)) {
+            return std::make_shared<UndefinedInstruction>(machInst, true);
+        }
+    '''
+    wfetCode = wfxtCheckCode + wfeCode % {
         "type" : "Type::Wfet",
         "no_sleep_cond" : '''
             tc->getCpuPtr()->getInterruptController(
@@ -861,7 +869,7 @@ let {{
     decoder_output += BasicConstructor64.subst(wfi64Iop)
     exec_output += BasicExecute.subst(wfi64Iop)
 
-    wfitCode = wfiCode % {
+    wfitCode = wfxtCheckCode + wfiCode % {
         "type" : "Type::Wfit",
         "no_sleep_cond" : '''
             ic->checkWfiWake(hcr, cpsr, scr) ||
