@@ -19,6 +19,16 @@ The machine is built by qflex_system.py, which describes the same machine as
 qflex_generate_checkpoint.py (the reference checkpoints the conversion
 template comes from).
 
+Warm L2 TLB
+-----------
+WormCacheQFlex records the L2 TLB of each CPU during functional warming
+(gem5-tlbs-0.json.zstd in <snapshot>.uarch). It takes two runs to use it:
+  1. --va-file <that file>: ArmVATranslator walks the guest's page tables for
+     each entry and writes the gem5 entries to
+     <snapshot>.gem/gem5_uarch/mmu-cpu<N>/m5.cpt. Nothing is simulated.
+  2. --restore-tlb-state: ArmTLBRestorer loads them into the L2 TLBs. The L1
+     TLBs start empty and fill from the L2 TLB during detailed warming.
+
 Example:
     gem5.opt --outdir=out configs/example/arm/qflex_restore.py \\
         --yaml ../dtb/virt.yaml --restore <snapshot>.gem --cpu atomic -I 100000
@@ -73,7 +83,57 @@ def parse_args():
         help="Write a per-core branch trace (off by default: the traces "
         "are large)",
     )
-    return parser.parse_args()
+    parser.add_argument(
+        "--va-file",
+        type=str,
+        default=None,
+        help="Convert the L2 TLBs of this WormCacheQFlex file "
+        "(gem5-tlbs-0.json.zstd) for --restore-tlb-state, then exit",
+    )
+    parser.add_argument(
+        "--restore-tlb-state",
+        action="store_true",
+        help="Start with the L2 TLBs converted by an earlier --va-file run",
+    )
+    args = parser.parse_args()
+    if args.va_file and args.restore_tlb_state:
+        parser.error("--va-file and --restore-tlb-state need separate runs")
+    return args
+
+
+def tlb_dir(args, cpu_id):
+    """Directory of the converted L2 TLB of a CPU."""
+    return os.path.join(args.restore, "gem5_uarch", f"mmu-cpu{cpu_id}")
+
+
+def add_tlb_objects(args, system):
+    """Add the objects that convert (--va-file) or restore
+    (--restore-tlb-state) the L2 TLB of each CPU."""
+    cpus = [cpu for cluster in system.cpu_cluster for cpu in cluster.cpus]
+    if args.va_file:
+        if not os.path.isfile(args.va_file):
+            qflex_system.fatal(f"TLB file not found: {args.va_file}")
+        for i in range(len(cpus)):
+            os.makedirs(tlb_dir(args, i), exist_ok=True)
+        system.va_translators = [
+            ArmVATranslator(
+                cpu=cpu, va_file=args.va_file, out_dir=tlb_dir(args, i)
+            )
+            for i, cpu in enumerate(cpus)
+        ]
+    if args.restore_tlb_state:
+        for i in range(len(cpus)):
+            if not os.path.isfile(os.path.join(tlb_dir(args, i), "m5.cpt")):
+                qflex_system.fatal(
+                    f"no converted TLB in {tlb_dir(args, i)}: run with "
+                    f"--va-file first"
+                )
+        system.tlb_restorers = [
+            ArmTLBRestorer(
+                tlb=cpu.mmu.l2_shared, checkpoint_dir=tlb_dir(args, i)
+            )
+            for i, cpu in enumerate(cpus)
+        ]
 
 
 def main():
@@ -83,6 +143,7 @@ def main():
     root, info = qflex_system.build_system(args)
     if args.max_insts:
         qflex_system.set_max_insts(root.system, args.max_insts)
+    add_tlb_objects(args, root.system)
 
     # 2. Create the simulated objects and load the checkpoint into them:
     # gem5 reads each section of m5.cpt into the object of the same name,
@@ -97,6 +158,11 @@ def main():
         reread_dir = os.path.join(m5.options.outdir, "reread_checkpoint")
         m5.checkpoint(reread_dir)
         print(f"  State as read by gem5 written to: {reread_dir}/m5.cpt")
+
+    # The conversion happens in startup(), before the first event.
+    if args.va_file:
+        m5.simulate(0)
+        return
 
     # 3. Run, with the same loop as starter_fs.py: a guest "m5 checkpoint"
     # drops a checkpoint and the run continues; any other exit event
