@@ -540,6 +540,11 @@ struct TlbEntry : public ReplaceableEntry, Serializable
         SERIALIZE_SCALAR(pxn);
         SERIALIZE_SCALAR(ap);
         SERIALIZE_SCALAR(hap);
+        SERIALIZE_ENUM(tg);
+        SERIALIZE_SCALAR(piindex);
+        SERIALIZE_ENUM(regime);
+        SERIALIZE_SCALAR(partial);
+        SERIALIZE_SCALAR(xs);
         uint8_t domain_ = static_cast<uint8_t>(domain);
         paramOut(cp, "domain", domain_);
     }
@@ -570,6 +575,11 @@ struct TlbEntry : public ReplaceableEntry, Serializable
         UNSERIALIZE_SCALAR(pxn);
         UNSERIALIZE_SCALAR(ap);
         UNSERIALIZE_SCALAR(hap);
+        UNSERIALIZE_ENUM(tg);
+        UNSERIALIZE_SCALAR(piindex);
+        UNSERIALIZE_ENUM(regime);
+        UNSERIALIZE_SCALAR(partial);
+        UNSERIALIZE_SCALAR(xs);
         uint8_t domain_;
         paramIn(cp, "domain", domain_);
         domain = static_cast<DomainType>(domain_);
