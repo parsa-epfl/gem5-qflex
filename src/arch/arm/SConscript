@@ -122,6 +122,7 @@ Source("table_walker.cc", tags=['arm isa'])
 Source("self_debug.cc", tags=['arm isa'])
 Source("stage2_lookup.cc", tags=['arm isa'])
 Source("tlb.cc", tags=['arm isa'])
+Source("tlb_restorer.cc", tags=['arm isa'])
 Source("tlbi_op.cc", tags=['arm isa'])
 Source("utility.cc", tags=['arm isa'])
 Source("va_translator.cc", tags=['arm isa'])
@@ -176,6 +177,11 @@ SimObject(
     "ArmTLB.py",
     sim_objects=["ArmTLB", "TLBIndexingPolicy", "TLBSetAssociative"],
     enums=["ArmLookupLevel"],
+    tags=['arm isa'],
+)
+SimObject(
+    "ArmTLBRestorer.py",
+    sim_objects=["ArmTLBRestorer"],
     tags=['arm isa'],
 )
 SimObject(
