@@ -134,8 +134,16 @@ def read_table(gem5_root):
             if name not in layout.get(reg, {}):
                 raise ValueError(f"misc_types.hh: no field {name} in {reg}")
             lo, width = layout[reg][name]
-            table.append(dict(reg=f"ID_{reg}_EL1", field=name, lo=lo,
-                              width=width, levels=levels))
+            row = dict(reg=f"ID_{reg}_EL1", field=name, lo=lo,
+                       width=width, levels=levels)
+            # A later assignment to the same field replaces the earlier one,
+            # as in C++ (gem5 v26 sets ISAR0.sha2 twice).
+            same = [i for i, r in enumerate(table)
+                    if r["reg"] == row["reg"] and r["field"] == name]
+            if same:
+                table[same[0]] = row
+            else:
+                table.append(row)
     if not table:
         raise ValueError(f"no ID register field read from {regs_dir}")
     return table
