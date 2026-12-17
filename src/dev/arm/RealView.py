@@ -1944,7 +1944,6 @@ class QFlex_Virt_Base(RealView):
         int_el2_s_phys=ArmPPI(num=20, int_type="IRQ_TYPE_LEVEL_HIGH"),
         int_el2_s_virt=ArmPPI(num=19, int_type="IRQ_TYPE_LEVEL_HIGH"),
     )
-    pci_bus = PciBus()
 
     def __init__(self, **kwargs):
         memmap = kwargs.pop("memmap")
@@ -2252,24 +2251,22 @@ class QFlex_Virt_Base(RealView):
         return []
 
     def _attach_pci(self, devices, bus, dma_ports=None):
-        self.pci_bus.cpu_side_ports = self.pci_host.down_request_port()
-        self.pci_bus.default = self.pci_host.down_response_port()
-        self.pci_bus.config_error_port = self.pci_host.config_error.pio
+        self.pci_host.internal_connect()
 
-        bus.mem_side_ports = self.pci_host.up_response_port()
         if dma_ports is None:
-            bus.cpu_side_ports = self.pci_host.up_request_port()
+            self.pci_host.connect_upper_bus(bus, True)
         else:
-            dma_ports.append(self.pci_host.up_request_port())
+            pci_dma = self.pci_host.connect_upper_bus(bus, False)
+            dma_ports.append(pci_dma)
 
         for d in devices:
-            self._attach_pci_device(d, self.pci_host, self.pci_bus)
+            self.pci_host.connect_device(d)
 
     def attachPciDevice(self, device):
         self._num_pci_dev += 1
         device.pci_dev = self._num_pci_dev
         device.pci_func = 0
-        self._attach_pci_device(device, self.pci_host, self.pci_bus)
+        self.pci_host.connect_device(device)
 
     def setupBootLoader(self, cur_sys, boot_loader):
         super().setupBootLoader(
