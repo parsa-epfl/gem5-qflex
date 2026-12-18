@@ -58,7 +58,7 @@ class TwoLevelFDPCacheHierarchy(PrivateL1SharedL2CacheHierarchy):
         l1i_assoc: int = 8,
         l2_assoc: int = 16,
         decoupled: bool = True,
-        membus: Optional[BaseXBar] = None,
+        membus: BaseXBar | None = None,
     ) -> None:
         """
         :param l1d_size: The size of the L1 Data Cache (e.g., "32KiB").
@@ -97,9 +97,6 @@ class TwoLevelFDPCacheHierarchy(PrivateL1SharedL2CacheHierarchy):
                 pf = FetchDirectedPrefetcher(
                     use_virtual_addresses=True, cpu=cpu
                 )
-                # Optionally register the cache to prefetch into to enable
-                # cache snooping
-                pf.registerCache(self.l1icaches[i])
                 self.l1icaches[i].prefetcher.prefetchers.append(pf)
 
             self.l1icaches[i].prefetcher.prefetchers.append(

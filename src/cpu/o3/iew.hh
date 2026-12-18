@@ -172,13 +172,25 @@ class IEW
     /** Wakes all dependents of a completed instruction. */
     void wakeDependents(const DynInstPtr &inst);
 
+    /** Wakes misc register dependents after their producer commits. */
+    void wakeCommittedMiscRegDependents(const DynInstPtr &inst);
+
     /** Tells memory dependence unit that a memory instruction needs to be
      * rescheduled. It will re-execute once replayMemInst() is called.
      */
     void rescheduleMemInst(const DynInstPtr &inst);
 
-    /** Re-executes all rescheduled memory instructions. */
+    /**
+     * Re-executes all rescheduled memory instructions, except those waiting
+     * for free LSQ entries.
+     */
     void replayMemInst(const DynInstPtr &inst);
+
+    /**
+     * Re-executes a rescheduled memory instruction, but not the other
+     * rescheduled ones.
+     */
+    void replaySingleMemInst(const DynInstPtr &inst);
 
     /** Moves memory instruction onto the list of cache blocked instructions */
     void blockMemInst(const DynInstPtr &inst);
@@ -264,6 +276,12 @@ class IEW
 
     /** Dispatches instructions to IQ and LSQ. */
     void dispatchInsts(ThreadID tid);
+
+    /**
+     * Tells rename that an instruction it sent has been processed, so that
+     * the LSQ entries it reserved are no longer counted as in progress.
+     */
+    void reportLSQDispatched(ThreadID tid, const DynInstPtr &inst);
 
     /** Executes instructions. In the case of memory operations, it informs the
      * LSQ to execute the instructions. Also handles any redirects that occur

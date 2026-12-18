@@ -1,4 +1,4 @@
-# Copyright (c) 2019-2021,2023 ARM Limited
+# Copyright (c) 2019-2021,2023,2026 Arm Limited
 # All rights reserved.
 #
 # The license below extends only to copyright in the software and shall
@@ -64,6 +64,8 @@ python_class_map = {
     "DMASequencer": "DMASequencer",
     "RubyPrefetcher": "RubyPrefetcher",
     "prefetch::Base": "BasePrefetcher",
+    "BackpressureGen": "BackpressureGen",
+    "BackpressureTracker": "BackpressureTracker",
     "Cycles": "Cycles",
     "Addr": "Addr",
 }
@@ -384,7 +386,7 @@ namespace ruby
 namespace ${protocol}
 {
 
-extern std::stringstream ${ident}_transitionComment;
+extern thread_local std::stringstream ${ident}_transitionComment;
 
 class $c_ident : public AbstractController
 {
@@ -418,6 +420,27 @@ class $c_ident : public AbstractController
     uint64_t getEventCount(${ident}_Event event);
     bool isPossible(${ident}_State state, ${ident}_Event event);
     uint64_t getTransitionCount(${ident}_State state, ${ident}_Event event);
+
+""")
+
+        public_funcs = []
+        private_funcs = []
+        for func in self.functions:
+            if "public" in func and str(func["public"]).lower() == "yes":
+                public_funcs.append(func)
+            else:
+                private_funcs.append(func)
+
+        if public_funcs:
+            code("""
+    // Public helper functions
+""")
+            for func in public_funcs:
+                proto = func.prototype
+                if proto:
+                    code("    $proto")
+
+        code("""
 
 private:
 """)
@@ -479,7 +502,7 @@ std::vector<std::vector<statistics::Vector *> > transVec;
 // Internal functions
 """)
 
-        for func in self.functions:
+        for func in private_funcs:
             proto = func.prototype
             if proto:
                 code("$proto")
@@ -645,7 +668,8 @@ namespace ${protocol}
 {
 
 // for adding information to the protocol debug trace
-std::stringstream ${ident}_transitionComment;
+// thread_local ensures thread safety
+thread_local std::stringstream ${ident}_transitionComment;
 
 #ifndef NDEBUG
 #define APPEND_TRANSITION_COMMENT(str) (${ident}_transitionComment << str)
@@ -791,6 +815,7 @@ $c_ident::init()
                         "NetDest",
                         "PerfectCacheMemory",
                         "TBETable",
+                        "MN_TBETable",
                     ):
                         code(f"(*{vid}).setRubySystem(m_ruby_system);")
 
@@ -807,7 +832,7 @@ $c_ident::init()
         code()
         for port in self.in_ports:
             # Set the queue consumers
-            code("${{port.code}}.setConsumer(this);")
+            code("${{port.code}}.setConsumer(this, true);")
 
         # Initialize the transition profiling
         code()
@@ -955,6 +980,7 @@ $c_ident::regStats()
             t->init(num_controllers);
             t->flags(statistics::pdf | statistics::total |
                 statistics::oneline | statistics::nozero);
+            t->unit(statistics::units::Count::get());
 
             eventVec.push_back(t);
         }
@@ -976,6 +1002,7 @@ $c_ident::regStats()
                 t->init(num_controllers);
                 t->flags(statistics::pdf | statistics::total |
                     statistics::oneline | statistics::nozero);
+                t->unit(statistics::units::Count::get());
                 transVec[state].push_back(t);
             }
         }
@@ -1023,11 +1050,15 @@ $c_ident::regStats()
         t->init(5);
         t->flags(statistics::pdf | statistics::total |
                  statistics::oneline | statistics::nozero);
+        t->unit(statistics::units::Cycle::get());
+        t->desc("outgoing transaction latency, in cycles of " +
+                params().clk_domain->name());
 
         statistics::Scalar* r = new statistics::Scalar(&stats,
                                              (stat_name + ".retries").c_str());
         stats.outTransRetryCnt[event] = r;
         r->flags(statistics::nozero);
+        r->unit(statistics::units::Count::get());
     }
 
     for (const auto event : in_trans_evs) {
@@ -1039,11 +1070,15 @@ $c_ident::regStats()
         t->init(5);
         t->flags(statistics::pdf | statistics::total |
                  statistics::oneline | statistics::nozero);
+        t->unit(statistics::units::Cycle::get());
+        t->desc("incoming transaction latency, in cycles of " +
+                params().clk_domain->name());
 
         statistics::Scalar* r = new statistics::Scalar(&stats,
                                              (stat_name + ".retries").c_str());
         stats.inTransRetryCnt[event] = r;
         r->flags(statistics::nozero);
+        r->unit(statistics::units::Count::get());
 
         auto &src_states = stats.inTransStateChanges[event];
         for (const auto initial_state : in_trans_evs_states.at(event)) {
@@ -1057,6 +1092,7 @@ $c_ident::regStats()
                 statistics::Scalar* t =
                     new statistics::Scalar(&stats, stat_name.c_str());
                 t->flags(statistics::nozero);
+                t->unit(statistics::units::Count::get());
                 dst_vector.push_back(t);
             }
         }

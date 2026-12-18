@@ -117,9 +117,6 @@
 #undef fatal
 #endif
 
-// More SST Headers
-#include <core/timeConverter.h>
-
 namespace py = pybind11;
 
 gem5Component::gem5Component(SST::ComponentId_t id, SST::Params& params):
@@ -138,7 +135,8 @@ gem5Component::gem5Component(SST::ComponentId_t id, SST::Params& params):
     // Register a handler to be called on a set frequency.
     timeConverter = registerClock(
         cpu_frequency,
-        new SST::Clock::Handler<gem5Component>(this, &gem5Component::clockTick)
+        new SST::Clock::Handler<gem5Component, &gem5Component::clockTick>(
+            this)
     );
 
     // "cmd" -> gem5's Python
@@ -231,9 +229,9 @@ gem5Component::init(unsigned phase)
             threadInitialized = true;
             gem5::simulate_limit_event = new gem5::GlobalSimLoopExitEvent(
                 gem5::mainEventQueue[0]->getCurTick(),
-                "simulate() limit reached",
-                0
-            );
+                "simulate() limit reached", 0, 0,
+                static_cast<uint64_t>(gem5::ExitHypercall::CLASSIC_GENERATOR),
+                gem5::classicGeneratorPayload("simulate() limit reached"));
         }
 
     }
@@ -295,11 +293,8 @@ gem5Component::simulateGem5(uint64_t current_cycle)
     inform_once("Entering event queue @ %d.  Starting simulation...\n",
                 gem5::curTick());
 
-    // Tick conversion
-    // The main logic for synchronize SST Tick and gem5 Tick is here.
-    // next_end_tick = current_cycle * timeConverter->getFactor()
-    uint64_t next_end_tick = \
-        timeConverter->convertToCoreTime(current_cycle);
+    // Convert the SST clock cycle to the corresponding gem5 tick.
+    uint64_t next_end_tick = timeConverter.convertToCoreTime(current_cycle);
 
     // Here, if the next event in gem5's queue is not executed within the next
     // cycle, there's no need to enter the gem5's sim loop.
@@ -349,7 +344,7 @@ gem5Component::doSimLoop(gem5::EventQueue* eventq)
 
             if (gem5::async_exit) {
                 gem5::async_exit = false;
-                gem5::exitSimLoop("user interrupt received");
+                gem5::exitSimulationLoopClassic("user interrupt received");
             }
 
             if (gem5::async_exception) {

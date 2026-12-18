@@ -126,8 +126,7 @@ Stride::allocateNewContext(int context)
 
 void
 Stride::calculatePrefetch(const PrefetchInfo &pfi,
-                                    std::vector<AddrPriority> &addresses,
-                                    const CacheAccessor &cache)
+                          std::vector<AddrPriority> &addresses)
 {
     if (!pfi.hasPC()) {
         DPRINTF(HWPrefetch, "Ignoring request with no PC.\n");
@@ -171,10 +170,11 @@ Stride::calculatePrefetch(const PrefetchInfo &pfi,
             }
         }
 
-        DPRINTF(HWPrefetch, "Hit: PC %x pkt_addr %x (%s) stride %d (%s), "
-                "conf %d\n", pc, pf_addr, is_secure ? "s" : "ns",
-                new_stride, stride_match ? "match" : "change",
-                (int)entry->confidence);
+        DPRINTF(HWPrefetch,
+                "Hit: PC %#x pkt_addr %#x (%s) stride %d (%s), "
+                "conf %d\n",
+                pc, pf_addr, is_secure ? "s" : "ns", new_stride,
+                stride_match ? "match" : "change", (int)entry->confidence);
 
         entry->lastAddr = pf_addr;
 
@@ -197,7 +197,7 @@ Stride::calculatePrefetch(const PrefetchInfo &pfi,
         }
     } else {
         // Miss in table
-        DPRINTF(HWPrefetch, "Miss: PC %x pkt_addr %x (%s)\n", pc, pf_addr,
+        DPRINTF(HWPrefetch, "Miss: PC %#x pkt_addr %#x (%s)\n", pc, pf_addr,
                 is_secure ? "s" : "ns");
 
         StrideEntry* entry = pc_table.findVictim(key);

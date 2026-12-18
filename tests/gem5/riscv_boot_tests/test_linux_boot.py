@@ -29,6 +29,8 @@ from typing import Optional
 
 from testlib import *
 
+from gem5.boot_resources import boot_resource_args
+
 if config.bin_path:
     resource_path = config.bin_path
 else:
@@ -41,7 +43,7 @@ def test_boot(
     cache_type: str,
     memory_class: str,
     length: str,
-    to_tick: Optional[int] = None,
+    to_tick: int | None = None,
 ):
     name = "{}-cpu_{}-cores_{}_{}_riscv-boot-test".format(
         cpu, str(num_cpus), cache_type, memory_class
@@ -62,8 +64,7 @@ def test_boot(
         cache_type,
         "--dram-class",
         memory_class,
-        "--resource-directory",
-        resource_path,
+        *boot_resource_args(resource_path),
     ]
 
     if to_tick:
@@ -184,9 +185,9 @@ test_boot(
 
 #### The long (Nightly) tests ####
 
-# Due to Nightly test timeout issues, outlined here:
-# https://gem5.atlassian.net/browse/GEM5-1120, these tests have been disabled
-# until the exact error causing the Nightly tests to timeout is established.
+# Due to Nightly test timeout issues, these tests have been disabled until the
+# exact error causing the Nightly tests to timeout is established.
+# https://github.com/gem5/gem5/issues/3440
 
 # test_boot(
 #     cpu="atomic",

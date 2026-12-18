@@ -29,6 +29,8 @@ from typing import Optional
 
 from testlib import *
 
+from gem5.boot_resources import boot_resource_args
+
 if config.bin_path:
     resource_path = config.bin_path
 else:
@@ -42,7 +44,7 @@ def test_boot(
     memory_class: str,
     length: str,
     systemd: bool,
-    to_tick: Optional[int] = None,
+    to_tick: int | None = None,
 ):
     name = f"{cpu}-cpu_{num_cpus}-cores_{mem_system}_{memory_class}_\
 arm_boot_test"
@@ -58,8 +60,7 @@ arm_boot_test"
         mem_system,
         "--dram-class",
         memory_class,
-        "--resource-directory",
-        resource_path,
+        *boot_resource_args(resource_path),
         "--systemd" if systemd else "--no-systemd",
     ]
 

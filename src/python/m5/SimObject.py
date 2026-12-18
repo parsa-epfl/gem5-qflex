@@ -1,4 +1,4 @@
-# Copyright (c) 2017-2020, 2025 Arm Limited
+# Copyright (c) 2017-2020, 2025-2026 Arm Limited
 # All rights reserved.
 #
 # The license below extends only to copyright in the software and shall
@@ -147,6 +147,39 @@ class MetaSimObject(type):
     # Attributes that can be set any time
     keywords = {"check": FunctionType}
 
+    # Methods that live only on the C++ SimObject. SimObject has no Python
+    # attribute of these names, so obj.init() and friends reach C++ through
+    # SimObject.__getattr__. Defining one of them in Python therefore
+    # replaces the C++ method instead of extending it, and is bypassed
+    # entirely if the C++ methods are called in bulk from C++.
+    reserved_cxx_methods = (
+        "init",
+        "initState",
+        "loadState",
+        "regProbePoints",
+        "regProbeListeners",
+    )
+
+    @classmethod
+    def isCxxSimObject(mcls, cls):
+        """Whether cls has a gem5::SimObject behind it in C++.
+
+        Setting cxx_base to None says it does not. SystemC_ScObject is the
+        one example in the tree: it wraps sc_core::sc_object, which is
+        unrelated to gem5::SimObject. Such a class has no C++ method to
+        call down into, so it has to define its own in Python.
+
+        cxx_base is read out of the class bodies rather than with
+        getattr(), which MetaSimObject.__getattr__ would answer from the
+        C++ bindings. Those are not built yet while this runs.
+        """
+        for klass in cls.__mro__:
+            value_dict = klass.__dict__.get("_value_dict")
+            if value_dict and "cxx_base" in value_dict:
+                return value_dict["cxx_base"] is not None
+
+        return True
+
     # __new__ is called before __init__, and is where the statements
     # in the body of the class definition get loaded into the class's
     # __dict__.  We intercept this to filter out parameter & port assignments
@@ -188,6 +221,16 @@ class MetaSimObject(type):
             value_dict["override_create"] = False
         cls_dict["_value_dict"] = value_dict
         cls = super().__new__(mcls, name, bases, cls_dict)
+
+        if bases and mcls.isCxxSimObject(cls):
+            for method in mcls.reserved_cxx_methods:
+                if method in dict:
+                    raise TypeError(
+                        f"SimObject {name} defines {method}(), which will "
+                        f"not be executed: {method}() is called on the C++ "
+                        f"SimObject."
+                    )
+
         if "type" in value_dict:
             allClasses[name] = cls
         return cls
@@ -657,7 +700,8 @@ class SimObject(metaclass=MetaSimObject):
     # generated as command line options for this simobject instance
     # by tracing all reachable params in the top level instance and
     # any children it contains.
-    def enumerateParams(self, flags_dict={}, cmd_line_str="", access_str=""):
+    def enumerateParams(self, flags_dict=None, cmd_line_str="", access_str=""):
+        flags_dict = {} if flags_dict is None else flags_dict
         if hasattr(self, "_paramEnumed"):
             print("Cycle detected enumerating params")
         else:
@@ -753,9 +797,11 @@ class SimObject(metaclass=MetaSimObject):
         self._parent = None
         self._name = None
         self._ccObject = None  # pointer to C++ object
+        self._ccSimObjCapsule = None  # Raw C++ pointer to SimObject
         self._ccParams = None
         self._instantiated = False  # really "cloned"
         self._init_called = True  # Checked so subclasses don't forget __init__
+        self._ini_tags = set(getattr(ancestor, "_ini_tags", ()))
 
         # Clone children specified at class level.  No need for a
         # multidict here since we will be cloning everything.
@@ -1043,6 +1089,24 @@ class SimObject(metaclass=MetaSimObject):
     def ini_str(self):
         return self.path()
 
+    def add_ini_tags(self, tags):
+        """
+        Insert a list of tags (strings) to the SimObject _ini_tags set.
+        A tag with a whitespace is indistinguishable from having two
+        separate tags when printed to the ini file so tags should be
+        restricted to the following grammar:
+
+            [A-Za-z0-9_.-]+
+
+        Args:
+            tags (list): A list of tags
+        """
+        for tag in tags:
+            if not re.fullmatch("[A-Za-z0-9_.-]+", tag):
+                raise AttributeError(f"Wrong format for {tag}")
+
+        self._ini_tags.update(tags)
+
     def find_any(self, ptype):
         if isinstance(self, ptype):
             return self, True
@@ -1106,7 +1170,12 @@ class SimObject(metaclass=MetaSimObject):
             if issubclass(pdesc.ptype, ptype):
                 match_obj = self._values[pname]
                 if not isproxy(match_obj) and not isNullPointer(match_obj):
-                    all[match_obj] = True
+                    if isinstance(pdesc, VectorParamDesc):
+                        for item in match_obj:
+                            if not isNullPointer(item):
+                                all[item] = True
+                    else:
+                        all[match_obj] = True
         # Also make sure to sort the keys based on the objects' path to
         # ensure that the order is the same on all hosts
         return sorted(all.keys(), key=lambda o: o.path()), True
@@ -1143,6 +1212,12 @@ class SimObject(metaclass=MetaSimObject):
 
         if hasattr(self, "type"):
             print(f"type={self.type}", file=ini_file)
+
+        if len(self._ini_tags):
+            print(
+                "ini_tags=%s" % " ".join(sorted(self._ini_tags)),
+                file=ini_file,
+            )
 
         if len(self._children.keys()):
             print(

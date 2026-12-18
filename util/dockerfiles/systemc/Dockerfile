@@ -23,12 +23,13 @@
 # THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-FROM ghcr.io/gem5/ubuntu-24.04_all-dependencies:latest
+FROM ghcr.io/gem5/ubuntu-26.04_all-dependencies:latest
 LABEL org.opencontainers.image.source=https://github.com/gem5/gem5
 LABEL org.opencontainers.image.licenses=BSD-3-Clause
 
 ENV CXX="g++"
-ENV CXXFLAGS="-std=c++17"
+# Match the gem5 adapter's standard for SystemC's API version check.
+ENV CXXFLAGS="-std=c++20"
 
 RUN wget https://www.accellera.org/images/downloads/standards/systemc/systemc-2.3.3.tar.gz; \
     tar xf systemc-2.3.3.tar.gz && \
