@@ -424,9 +424,15 @@ TableWalker::nextWalk(WalkUnit *walk_unit)
     if (!walk_unit->functional()) {
         for (auto candidate : pendingQueue) {
             // Check if the walk unit is able to service the current
-            // pending walk request
+            // pending walk request, and that no other walk unit is
+            // still walking the same page: a walk started now would
+            // miss in the TLB and insert the same entry a second time.
+            // A skipped request is picked up when the walk of its page
+            // ends, and then hits in the TLB.
             if (walk_unit->type() & modeToType(candidate->mode) &&
-                walk_unit->stage2() == candidate->isStage2) {
+                walk_unit->stage2() == candidate->isStage2 &&
+                !busyOnSamePage(candidate->vaddr, candidate->mode,
+                                candidate->isStage2)) {
 
                 next_walk = candidate;
                 walk_unit->scheduleWalk(next_walk, clockEdge(Cycles(1)));
