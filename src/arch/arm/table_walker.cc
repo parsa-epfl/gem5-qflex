@@ -414,6 +414,26 @@ TableWalker::squashWalk(WalkerState *curr_state)
     stats.squashedBefore++;
 }
 
+namespace
+{
+
+// The same translation: same page, size and output, the same
+// permissions, and the same tags (ASID or global, VMID, security state,
+// regime, level).
+bool
+sameTranslation(const TlbEntry &a, const TlbEntry &b)
+{
+    return a.valid && !a.partial && a.vpn == b.vpn && a.N == b.N &&
+           a.pfn == b.pfn && a.global == b.global &&
+           (a.global || a.asid == b.asid) && a.vmid == b.vmid &&
+           a.ss == b.ss && a.regime == b.regime &&
+           a.lookupLevel == b.lookupLevel && a.ap == b.ap &&
+           a.hap == b.hap && a.xn == b.xn && a.pxn == b.pxn &&
+           a.piindex == b.piindex;
+}
+
+} // anonymous namespace
+
 void
 TableWalker::nextWalk(WalkUnit *walk_unit)
 {
@@ -2583,6 +2603,24 @@ WalkUnit::insertTableEntry(WalkerState *curr_state, DescriptorBase &descriptor,
     DPRINTF(TLB, " - domain from L%d desc:%d data:%#x\n",
             descriptor.lookupLevel, static_cast<uint8_t>(descriptor.domain()),
             descriptor.getRawData());
+
+    // A walk can overlap with another walk of the same translation that
+    // busyOnSamePage cannot see: an instruction and a data walk of one
+    // page (it only checks the walk units that could serve the request,
+    // not a data-only unit for an instruction walk), or walks of two
+    // addresses in one large page (the block size is only known now).
+    // If the other walk has filled the TLB already, do not fill it a
+    // second time: the translation that follows finds the entry there,
+    // as if this request had waited for the other walk.
+    if (curr_state->timing) {
+        const TlbEntry *held =
+            mmu->lookup(curr_state->vaddr, curr_state->asid,
+                        curr_state->vmid, curr_state->ss, true, false,
+                        curr_state->regime, isStage2, curr_state->mode);
+        if (held && sameTranslation(*held, te)) {
+            return;
+        }
+    }
 
     // Insert the entry into the TLBs
     mmu->insert(te, curr_state->mode, isStage2);
