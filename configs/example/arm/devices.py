@@ -109,6 +109,7 @@ class ArmCpuCluster(CpuCluster):
         max_insts=None,
         tarmac_gen=False,
         tarmac_dest=None,
+        branch_trace=False,
     ):
         super().__init__()
         self._cpu_type = cpu_type
@@ -135,7 +136,7 @@ class ArmCpuCluster(CpuCluster):
                 if tarmac_dest is not None:
                     cpu.tracer.outfile = tarmac_dest
             if hasattr(cpu, "branch_trace_enable"):
-                cpu.branch_trace_enable = True
+                cpu.branch_trace_enable = branch_trace
 
         system.addCpuCluster(self)
 
@@ -225,6 +226,7 @@ class AtomicCluster(ArmCpuCluster):
         max_insts=None,
         tarmac_gen=False,
         tarmac_dest=None,
+        branch_trace=False,
     ):
         super().__init__(
             system,
@@ -238,6 +240,7 @@ class AtomicCluster(ArmCpuCluster):
             max_insts=max_insts,
             tarmac_gen=tarmac_gen,
             tarmac_dest=tarmac_dest,
+            branch_trace=branch_trace,
         )
 
     def addL1(self):

@@ -1971,17 +1971,16 @@ class QFlex_Virt_Base(RealView):
         # The boot flash. QEMU virt has two CFI flash banks from boot_base:
         # virt.flash0 (the firmware) and virt.flash1 (the EFI variables).
         # One CfiMemory covers both, so the flash stays one memory store
-        # (store0), which parallel-qemu fills with the two banks. The
-        # parameters are those of QEMU's pflash_cfi01 devices
-        # (virt_flash_create1() in hw/arm/virt.c): Intel command set,
-        # 256 KiB sectors, a 4-byte bank of two 16-bit chips, ids 0x89/0x18.
+        # (store0), which parallel-qemu fills with the two banks. Its
+        # parameters (vendor_id, device_id, blk_size, bank_width) are those
+        # of QEMU's flash, in memmap["bootmem"]["cfi"]: qflex_system.py
+        # puts them there on a restore, from the snapshot's
+        # flash-info.json. Without them (e.g. reference checkpoints), the
+        # CfiMemory keeps gem5's defaults.
         self.bootmem = CfiMemory(
             range=AddrRange(v["boot_base"], size=v["boot_size"]),
             conf_table_reported=False,
-            vendor_id=0x89,
-            device_id=0x18,
-            blk_size=256 * 1024,
-            bank_width=4,
+            **v["boot_cfi"],
         )
         self._mem_regions = [AddrRange(v["dram_base"], size=v["dram_size"])]
         self._off_chip_ranges = v["off_chip_ranges"]
@@ -2190,6 +2189,8 @@ class QFlex_Virt_Base(RealView):
             # Bootmem
             "boot_base": boot_base,
             "boot_size": cfg["bootmem"]["size"],
+            # CfiMemory parameters of the boot flash, if given (optional)
+            "boot_cfi": dict(cfg["bootmem"].get("cfi", {})),
             # DRAM
             "dram_base": dram_base,
             "dram_size": cfg["dram"]["max_size"],
@@ -2286,7 +2287,6 @@ class QFlex_Virt_Base(RealView):
         super().setupBootLoader(
             cur_sys, boot_loader,
             self._boot_dtb_offset, self._boot_load_offset)
-        cur_sys.m5ops_base = 0x10010000
 
     def generateDeviceTree(self, state):
         dt = list(super().generateDeviceTree(state))

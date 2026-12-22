@@ -66,6 +66,23 @@ PciVirtIO::~PciVirtIO()
 {
 }
 
+void
+PciVirtIO::serialize(CheckpointOut &cp) const
+{
+    PciEndpoint::serialize(cp);
+    SERIALIZE_SCALAR(interruptDeliveryPending);
+}
+
+void
+PciVirtIO::unserialize(CheckpointIn &cp)
+{
+    PciEndpoint::unserialize(cp);
+    // Optional, so that checkpoints written before this field was saved
+    // still load (no interrupt pending, as before). The interrupt line
+    // itself is not restored here: its state is in the GIC section.
+    UNSERIALIZE_OPT_SCALAR(interruptDeliveryPending);
+}
+
 Tick
 PciVirtIO::readDevice(PacketPtr pkt)
 {

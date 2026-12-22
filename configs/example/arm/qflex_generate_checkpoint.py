@@ -11,7 +11,7 @@ Usage from QPoints directory:
         --yaml virt.yaml
 
 Configuration:
-- Extracts CPU count and model from device tree
+- Extracts CPU count, model and MPIDR affinities from device tree
 - AtomicSimpleCPU (no caches) for fast checkpoint generation
 - Configurable memory size and controllers
 - Raw disk image attached via VirtIO
@@ -272,6 +272,23 @@ system = devices.SimpleSystem(
     workload=workload,
     platform=QFlex_GICv3(memmap=memmap_cfg),  # Pass memmap dict
 )
+
+# Same CPU affinities (MPIDR) as in QEMU, as qflex_system.py does
+# (set_cpu_affinities): QEMU groups CPUs by 16 (Aff1 = index / 16,
+# Aff0 = index % 16), gem5's default differs from 17 CPUs on. The
+# affinities are the reg of each cpu node of the device tree.
+affinities = [int(a, 16) for a in cpu_info.get('affinities', [])]
+if len(affinities) != num_cores:
+    print(f"\nERROR: the device tree gives {len(affinities)} CPU affinities "
+          f"for {num_cores} cores")
+    sys.exit(1)
+cpu_max = memmap_cfg.get('gic', {}).get('cpu_max')
+if cpu_max is not None and num_cores > cpu_max:
+    print(f"\nERROR: {num_cores} cores but the GIC redistributor region of "
+          f"the device tree holds {cpu_max}")
+    sys.exit(1)
+system.cpu_affinities = affinities
+
 system.phys_addr_range_64 = 48
 system.have_large_asid_64 = True
 system.realview.sys_counter.freqs = [62_500_000]
@@ -279,6 +296,7 @@ system.sve_vl = 16
 system.sme_vl = 16
 
 print(f"  Platform: QFlex_GICv3 with QEMU virt memory map")
+print(f"  CPU affinities: {[hex(a) for a in affinities]}")
 print(f"  Memory mode: atomic")
 
 # ============================================================================
@@ -401,7 +419,6 @@ system.workload.load_addr_offset = 0x40000000
 system.workload.dtb_addr = 0x40000000 + 0x8000000
 system.workload.initrd_addr = system.workload.dtb_addr + 0x200000
 system.workload.cpu_release_addr = system.workload.dtb_addr - 8
-system.m5ops_base = 0x10010000
 
 # # Optional: if bootloader exists, use it; otherwise checkpoint works without it
 # if os.path.exists(args.bootloader):

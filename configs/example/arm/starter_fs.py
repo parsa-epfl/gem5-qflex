@@ -141,6 +141,7 @@ def create(args):
             max_insts=args.max_insts,
             tarmac_gen=args.tarmac_gen,
             tarmac_dest=args.tarmac_dest,
+            branch_trace=args.branch_trace,
         )
     ]
 

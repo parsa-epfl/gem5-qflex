@@ -70,8 +70,8 @@ def parse_args():
     parser.add_argument(
         "--branch-trace",
         action="store_true",
-        help="Accepted for compatibility with starter_fs.py, which also "
-        "parses it without using it",
+        help="Write a per-core branch trace (off by default: the traces "
+        "are large)",
     )
     return parser.parse_args()
 

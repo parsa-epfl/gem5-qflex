@@ -15,14 +15,16 @@ file builds that machine:
 
 qflex_generate_checkpoint.py is kept close to its original version, so it
 does not import this file: the machine is described in both places and they
-MUST stay identical (same CPU count, devices, memory, release, ASID size,
-physical address size, workload). Any change here must be copied there,
+MUST stay identical (same CPU count and CPU affinities, devices, memory,
+release, ASID size, physical address size, workload). Any change here must be copied there,
 and the other way round. Differences, all restore-only:
   - the CPU model can be chosen (the atomic CPU is built exactly as in the
     generator);
   - caches are added for timing CPUs, as in starter_fs.py;
   - the counter frequency comes from the checkpoint (the generator keeps
-    62.5 MHz, which is only the default value of the template).
+    62.5 MHz, which is only the default value of the template);
+  - the boot flash parameters come from the checkpoint's flash-info.json
+    (the generator keeps CfiMemory's defaults).
 
 The machine
 -----------
@@ -107,17 +109,6 @@ LOAD_ADDR_OFFSET = DRAM_BASE
 DTB_OFFSET = 0x8000000  # 128 MiB
 INITRD_OFFSET_FROM_DTB = 0x200000  # 2 MiB
 CPU_RELEASE_OFFSET_FROM_DTB = -8
-
-# Base of the 64 KiB physical range used for memory-mapped m5ops (the
-# commands a guest sends to gem5 with the `m5` tool, e.g. `m5 exit` or
-# `m5 checkpoint`). Accesses to this range are taken by gem5 instead of
-# going to memory or devices.
-# TODO: 0x10010000 lies inside QEMU virt's 32-bit PCIe MMIO window
-# (0x1000_0000 - 0x3EFE_FFFF), where the guest may place PCI BARs. If a BAR
-# of the restored guest overlaps it, its accesses would be taken as m5ops.
-# Check against the BARs of the snapshot, or set 0 (disabled) if the guest
-# never uses the m5 tool.
-M5OPS_BASE = 0x10010000
 
 # SVE vector length, in 128-bit units: QEMU max offers up to 2048 bits
 # (the guest kernel reports "maximum available vector length 256 bytes"
@@ -381,6 +372,77 @@ def checkpoint_counter_freq(checkpoint_dir):
     return None
 
 
+# Format of the flash parameters dumped by parallel-qemu (qflex-pflash.c).
+FLASH_INFO_FORMAT = "qemu-pflash-dump"
+
+
+def checkpoint_flash_params(checkpoint_dir, boot_size):
+    """CfiMemory parameters of the boot flash, from the checkpoint.
+
+    parallel-qemu writes the parameters of QEMU's flash banks, raw, to
+    <checkpoint>/flash-info.json (qflex-pflash.c): the QOM properties of
+    each pflash_cfi01 device. gem5 models all the banks as one CfiMemory
+    (RealView.py), so they must be identical and fit what CfiMemory
+    implements; otherwise the guest's flash driver would see another
+    device than in QEMU. Returns the CfiMemory parameters
+    (vendor_id, device_id, blk_size, bank_width).
+    """
+    path = os.path.join(checkpoint_dir, "flash-info.json")
+    if not os.path.exists(path):
+        fatal(
+            f"{path} not found: the snapshot was taken with a parallel-qemu "
+            "that does not dump the flash parameters"
+        )
+    with open(path) as f:
+        info = json.load(f)
+    if info.get("format") != FLASH_INFO_FORMAT:
+        fatal(f"{path}: unknown format {info.get('format')!r}")
+    banks = info.get("banks", [])
+    if not banks:
+        fatal(f"{path}: no flash bank")
+
+    # One CfiMemory for all banks: every parameter except the name must be
+    # the same in each bank.
+    def params(b):
+        return {k: v for k, v in b.items() if k != "name"}
+
+    first = params(banks[0])
+    for b in banks[1:]:
+        if params(b) != first:
+            fatal(
+                f"{path}: flash banks {banks[0]['name']} and {b['name']} "
+                "differ, gem5 models them as one CfiMemory"
+            )
+    b = banks[0]
+    # What CfiMemory implements (src/mem/cfi_mem.cc): the Intel command
+    # set of pflash_cfi01, little-endian, a bank of two chips
+    # (numberOfChips = 2), the same block size everywhere.
+    if b["type"] != "cfi.pflash01":
+        fatal(f"{path}: flash type {b['type']}, CfiMemory implements "
+              "cfi.pflash01 (Intel command set)")
+    if b["big-endian"]:
+        fatal(f"{path}: big-endian flash, CfiMemory is little-endian")
+    if b["device-width"] == 0 or b["width"] != 2 * b["device-width"]:
+        fatal(
+            f"{path}: bank width {b['width']} and chip width "
+            f"{b['device-width']}: CfiMemory has two chips per bank"
+        )
+    if b["size"] != b["num-blocks"] * b["sector-length"]:
+        fatal(f"{path}: size {b['size']} is not num-blocks x sector-length")
+    total = sum(bank["size"] for bank in banks)
+    if total != int(toMemorySize(boot_size)):
+        fatal(
+            f"{path}: the flash banks hold {total} bytes, the device "
+            f"tree's boot flash {boot_size}"
+        )
+    return {
+        "vendor_id": b["id0"],
+        "device_id": b["id1"],
+        "blk_size": b["sector-length"],
+        "bank_width": b["width"],
+    }
+
+
 def ram_size(args, memmap):
     """RAM size of the machine, from QEMU's device tree (memory node).
 
@@ -468,6 +530,14 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
     # 1. Memory map and core count from QEMU's device tree.
     print("\n[QFlex machine] Device tree")
     memmap = load_memmap(args.yaml)
+    # On a restore, the boot flash is built with the parameters of QEMU's
+    # flash (see checkpoint_flash_params).
+    restore = getattr(args, "restore", None)
+    if restore:
+        memmap["bootmem"]["cfi"] = checkpoint_flash_params(
+            restore, memmap["bootmem"]["size"]
+        )
+        print(f"  Boot flash: {memmap['bootmem']['cfi']} (flash-info.json)")
     cpu_info = memmap.get("cpu", {})
     num_cores = cpu_info.get("num_cores", 2)
     cpu_model = cpu_info.get("cpu_model", "unknown")  # informative only
@@ -546,13 +616,16 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
 
     # 8. The CPUs. The atomic cluster is built exactly as in
     # qflex_generate_checkpoint.py, so references and restores match.
+    branch_trace = getattr(args, "branch_trace", False)
     if args.cpu == "atomic":
         cluster = devices.AtomicCluster(
-            system, num_cores, args.cpu_freq, "1.0V"
+            system, num_cores, args.cpu_freq, "1.0V",
+            branch_trace=branch_trace,
         )
     else:
         cluster = devices.ArmCpuCluster(
-            system, num_cores, args.cpu_freq, "1.0V", cpu_class, l1i, l1d, l2
+            system, num_cores, args.cpu_freq, "1.0V", cpu_class, l1i, l1d, l2,
+            branch_trace=branch_trace,
         )
     system.cpu_cluster = [cluster]
 
@@ -565,7 +638,7 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
         need_caches=want_caches, last_cache_level=2 if want_caches else 1
     )
 
-    # 11. Workload addresses and m5ops range (see the constants above).
+    # 11. Workload addresses (see the constants above).
     system.workload.load_addr_offset = LOAD_ADDR_OFFSET
     system.workload.dtb_addr = DRAM_BASE + DTB_OFFSET
     system.workload.initrd_addr = (
@@ -574,7 +647,6 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
     system.workload.cpu_release_addr = (
         system.workload.dtb_addr + CPU_RELEASE_OFFSET_FROM_DTB
     )
-    system.m5ops_base = M5OPS_BASE
 
     # Only when gem5 boots a kernel itself (ArmFsLinux): the kernel binary
     # and its command line. Not used for QFlex checkpoints.

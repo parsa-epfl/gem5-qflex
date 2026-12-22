@@ -56,6 +56,9 @@ class PciVirtIO : public PciEndpoint
 
     void kick();
 
+    void serialize(CheckpointOut &cp) const override;
+    void unserialize(CheckpointIn &cp) override;
+
   protected:
     Tick readDevice(PacketPtr pkt) override;
     Tick writeDevice(PacketPtr pkt) override;
@@ -80,6 +83,13 @@ class PciVirtIO : public PciEndpoint
 
     VirtIODeviceBase::QueueID queueNotify;
 
+    /**
+     * ISR status bit 0: the device raised its interrupt and the guest has
+     * not read the ISR yet. Checkpointed: a guest restored with an
+     * interrupt pending reads the ISR in its handler and must see 1,
+     * otherwise it ignores the interrupt and leaves the completed requests
+     * in the used ring.
+     */
     bool interruptDeliveryPending;
 
     VirtIODeviceBase &vio;
