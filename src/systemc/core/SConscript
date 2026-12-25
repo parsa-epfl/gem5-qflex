@@ -32,6 +32,7 @@ if env['CONF']['USE_SYSTEMC']:
         'SystemC_Kernel', 'SystemC_ScObject', 'SystemC_ScModule'])
 
     Source('channel.cc')
+    Source('clock_tick.cc')
     Source('event.cc')
     Source('kernel.cc')
     Source('messages.cc')
@@ -42,6 +43,7 @@ if env['CONF']['USE_SYSTEMC']:
     Source('sched_event.cc')
     Source('scheduler.cc')
     Source('sensitivity.cc')
+    Source('sim_state.cc')
     Source('time.cc')
 
     Source('sc_attr.cc')
@@ -74,6 +76,11 @@ if env['CONF']['USE_SYSTEMC']:
         Source('sc_time_python.cc', append=append)
 
     # Disable the false positive warning for the event members of the scheduler.
-    with gem5_scons.Configure(env) as conf:
-        flag = '-Wno-free-nonheap-object'
-        conf.CheckLinkFlag(flag)
+    flag = '-Wno-free-nonheap-object'
+    # Check whether the linker accepts the flag in an isolated environment so
+    # SCons does not build unrelated library targets during configuration.
+    flag_env = env.Clone()
+    flag_env.Replace(LIBS=[], LIBPATH=[])
+    with gem5_scons.Configure(flag_env) as conf:
+        if conf.CheckLinkFlag(flag, autoadd=False, set_for_shared=False):
+            env.Append(LINKFLAGS=[flag], SHLINKFLAGS=[flag])

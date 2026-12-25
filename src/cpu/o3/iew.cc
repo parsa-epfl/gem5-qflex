@@ -138,7 +138,8 @@ IEW::IEW(CPU *_cpu, const BaseO3CPUParams &params)
 
     updateLSQNextCycle = false;
 
-    skidBufferMax = (renameToIEWDelay + 1) * params.renameWidth;
+    skidBufferMax =
+        (renameToIEWDelay + params.iewToRenameDelay) * params.renameWidth;
 }
 
 std::string
@@ -468,13 +469,7 @@ IEW::squash(ThreadID tid)
             fromCommit->commitInfo[tid].doneSeqNum, tid);
 
     while (!skidBuffer[tid].empty()) {
-        if (skidBuffer[tid].front()->isLoad()) {
-            toRename->iewInfo[tid].dispatchedToLQ++;
-        }
-        if (skidBuffer[tid].front()->isStore() ||
-            skidBuffer[tid].front()->isAtomic()) {
-            toRename->iewInfo[tid].dispatchedToSQ++;
-        }
+        reportLSQDispatched(tid, skidBuffer[tid].front());
 
         toRename->iewInfo[tid].dispatched++;
 
@@ -575,6 +570,39 @@ IEW::wakeDependents(const DynInstPtr& inst)
 }
 
 void
+IEW::wakeCommittedMiscRegDependents(const DynInstPtr &inst)
+{
+    int dependents = 0;
+    const bool update_producer = inst->lastWakeDependents == -1;
+
+    DPRINTF(IEW,
+            "Waking misc register dependents of committed instruction.\n");
+
+    assert(!inst->isSquashed());
+
+    for (int i = 0; i < inst->numDestRegs(); i++) {
+        PhysRegIdPtr dest_reg = inst->renamedDestIdx(i);
+        if (!dest_reg->is(MiscRegClass)) {
+            continue;
+        }
+
+        dependents += instQueue.wakeDependents(dest_reg);
+
+        DPRINTF(IEW, "Setting committed misc register %i (%s)\n",
+                dest_reg->index(), dest_reg->className());
+        scoreboard->setReg(dest_reg);
+    }
+
+    if (dependents) {
+        ThreadID tid = inst->threadNumber;
+        if (update_producer) {
+            iewStats.producerInst[tid]++;
+        }
+        iewStats.consumerInst[tid] += dependents;
+    }
+}
+
+void
 IEW::rescheduleMemInst(const DynInstPtr& inst)
 {
     instQueue.rescheduleMemInst(inst);
@@ -584,6 +612,12 @@ void
 IEW::replayMemInst(const DynInstPtr& inst)
 {
     instQueue.replayMemInst(inst);
+}
+
+void
+IEW::replaySingleMemInst(const DynInstPtr &inst)
+{
+    instQueue.replaySingleMemInst(inst);
 }
 
 void
@@ -602,6 +636,18 @@ void
 IEW::cacheUnblocked()
 {
     instQueue.cacheUnblocked();
+}
+
+void
+IEW::reportLSQDispatched(ThreadID tid, const DynInstPtr &inst)
+{
+    if (inst->isAtomic() || inst->isStore()) {
+        toRename->iewInfo[tid].dispatchedToSQ +=
+            ldstQueue.reservedEntries(inst);
+    } else if (inst->isLoad()) {
+        toRename->iewInfo[tid].dispatchedToLQ +=
+            ldstQueue.reservedEntries(inst);
+    }
 }
 
 void
@@ -812,13 +858,7 @@ IEW::emptyRenameInsts(ThreadID tid)
 
     while (!insts[tid].empty()) {
 
-        if (insts[tid].front()->isLoad()) {
-            toRename->iewInfo[tid].dispatchedToLQ++;
-        }
-        if (insts[tid].front()->isStore() ||
-            insts[tid].front()->isAtomic()) {
-            toRename->iewInfo[tid].dispatchedToSQ++;
-        }
+        reportLSQDispatched(tid, insts[tid].front());
 
         toRename->iewInfo[tid].dispatched++;
 
@@ -941,12 +981,7 @@ IEW::dispatchInsts(ThreadID tid)
             insts_to_dispatch.pop();
 
             //Tell Rename That An Instruction has been processed
-            if (inst->isLoad()) {
-                toRename->iewInfo[tid].dispatchedToLQ++;
-            }
-            if (inst->isStore() || inst->isAtomic()) {
-                toRename->iewInfo[tid].dispatchedToSQ++;
-            }
+            reportLSQDispatched(tid, inst);
 
             toRename->iewInfo[tid].dispatched++;
 
@@ -970,9 +1005,7 @@ IEW::dispatchInsts(ThreadID tid)
         }
 
         // Check LSQ if inst is LD/ST
-        if ((inst->isAtomic() && ldstQueue.sqFull(tid)) ||
-            (inst->isLoad() && ldstQueue.lqFull(tid)) ||
-            (inst->isStore() && ldstQueue.sqFull(tid))) {
+        if (inst->isMemRef() && !ldstQueue.canInsert(inst)) {
             DPRINTF(IEW, "[tid:%i] Issue: %s has become full.\n",tid,
                     inst->isLoad() ? "LQ" : "SQ");
 
@@ -1020,7 +1053,7 @@ IEW::dispatchInsts(ThreadID tid)
 
             ++iewStats.dispNonSpecInsts;
 
-            toRename->iewInfo[tid].dispatchedToSQ++;
+            reportLSQDispatched(tid, inst);
         } else if (inst->isLoad()) {
             DPRINTF(IEW, "[tid:%i] Issue: Memory instruction "
                     "encountered, adding to LSQ.\n", tid);
@@ -1033,7 +1066,7 @@ IEW::dispatchInsts(ThreadID tid)
 
             add_to_iq = true;
 
-            toRename->iewInfo[tid].dispatchedToLQ++;
+            reportLSQDispatched(tid, inst);
         } else if (inst->isStore()) {
             DPRINTF(IEW, "[tid:%i] Issue: Memory instruction "
                     "encountered, adding to LSQ.\n", tid);
@@ -1056,7 +1089,7 @@ IEW::dispatchInsts(ThreadID tid)
                 add_to_iq = true;
             }
 
-            toRename->iewInfo[tid].dispatchedToSQ++;
+            reportLSQDispatched(tid, inst);
         } else if (inst->isReadBarrier() || inst->isWriteBarrier()) {
             // Same as non-speculative stores.
             inst->setCanCommit();
@@ -1213,6 +1246,14 @@ IEW::executeInsts()
                 // AMOs are treated like store requests
                 fault = ldstQueue.executeStore(inst);
 
+                if (inst->waitingForLSQEntries()) {
+                    // There are not enough free SQ entries; the LSQ
+                    // replays the instruction once entries are released.
+                    DPRINTF(IEW, "Execute: Not enough SQ entries, "
+                                 "replaying store later.\n");
+                    continue;
+                }
+
                 if (inst->isTranslationDelayed() &&
                     fault == NoFault) {
                     // A hw page table walk is currently going on; the
@@ -1226,6 +1267,14 @@ IEW::executeInsts()
                 // Loads will mark themselves as executed, and their writeback
                 // event adds the instruction to the queue to commit
                 fault = ldstQueue.executeLoad(inst);
+
+                if (inst->waitingForLSQEntries()) {
+                    // There are not enough free LQ entries; the LSQ
+                    // replays the instruction once entries are released.
+                    DPRINTF(IEW, "Execute: Not enough LQ entries, "
+                                 "replaying load later.\n");
+                    continue;
+                }
 
                 if (inst->isTranslationDelayed() &&
                     fault == NoFault) {
@@ -1242,6 +1291,14 @@ IEW::executeInsts()
                 }
             } else if (inst->isStore()) {
                 fault = ldstQueue.executeStore(inst);
+
+                if (inst->waitingForLSQEntries()) {
+                    // There are not enough free SQ entries; the LSQ
+                    // replays the instruction once entries are released.
+                    DPRINTF(IEW, "Execute: Not enough SQ entries, "
+                                 "replaying store later.\n");
+                    continue;
+                }
 
                 if (inst->isTranslationDelayed() &&
                     fault == NoFault) {
@@ -1422,20 +1479,27 @@ IEW::writebackInsts()
             int dependents = instQueue.wakeDependents(inst);
 
             for (int i = 0; i < inst->numDestRegs(); i++) {
+                PhysRegIdPtr dest_reg = inst->renamedDestIdx(i);
+                if (dest_reg->is(MiscRegClass)) {
+                    continue;
+                }
+
                 // Mark register as ready if not pinned
-                if (inst->renamedDestIdx(i)->
-                        getNumPinnedWritesToComplete() == 0) {
-                    DPRINTF(IEW,"Setting Destination Register %i (%s)\n",
-                            inst->renamedDestIdx(i)->index(),
-                            inst->renamedDestIdx(i)->className());
-                    scoreboard->setReg(inst->renamedDestIdx(i));
+                if (dest_reg->getNumPinnedWritesToComplete() == 0) {
+                    DPRINTF(IEW, "Setting Destination Register %i (%s)\n",
+                            dest_reg->index(), dest_reg->className());
+                    scoreboard->setReg(dest_reg);
                 }
             }
 
+            // Misc-register dependents are excluded here. They are woken and
+            // accounted for after the producer commits its misc-register
+            // updates.
             if (dependents) {
                 iewStats.producerInst[tid]++;
-                iewStats.consumerInst[tid]+= dependents;
+                iewStats.consumerInst[tid] += dependents;
             }
+
             iewStats.writebackCount[tid]++;
         }
     }

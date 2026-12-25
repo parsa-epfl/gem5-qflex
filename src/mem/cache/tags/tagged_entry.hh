@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2024 Arm Limited
+ * Copyright (c) 2024,2026 Arm Limited
  * All rights reserved
  *
  * The license below extends only to copyright in the software and shall
@@ -93,13 +93,6 @@ class TaggedSetAssociative : public TaggedIndexingPolicy
     {
         return sets[extractSet(key)];
     }
-
-    Addr
-    regenerateAddr(const KeyType &key,
-                   const ReplaceableEntry *entry) const override
-    {
-        return (key.address << tagShift) | (entry->getSet() << setShift);
-    }
 };
 
 /**
@@ -175,6 +168,23 @@ class TaggedEntry : public ReplaceableEntry
         setTag(extractTag(key.address));
         if (key.secure) {
             setSecure();
+        }
+    }
+
+    /**
+     * Copy the tag and secure bit directly from another entry without
+     * re-extracting via the indexing policy callback.
+     *
+     * @param other The entry to copy tags from.
+     */
+    virtual void
+    copyTagsFrom(const TaggedEntry &other)
+    {
+        setTag(other.getTag());
+        if (other.isSecure()) {
+            setSecure();
+        } else {
+            clearSecure();
         }
     }
 

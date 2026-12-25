@@ -56,6 +56,7 @@ target "common" {
 group "base-images" {
     targets = [
         "ubuntu-24-04_all-dependencies",
+        "ubuntu-26-04_all-dependencies",
     ]
 }
 
@@ -65,27 +66,15 @@ group "base-images" {
 # `docker buildx bake --push ubuntu-releases`.
 group "default" {
   targets=[
-    "qemu-riscv-env",
     "clang-compilers",
     "gcc-compilers",
     "ubuntu-releases",
-    "gcn-gpu",
     "gpu-fs",
     "sst",
     "systemc",
     "devcontainer"
   ]
 }
-
-target "qemu-riscv-env" {
-    inherits = ["common"]
-    context = "qemu-riscv-env"
-    annotations = ["index,manifest:org.opencontainers.image.description=An image capable of running a RISC-V QEMU simulation. Used to build RISC-V disk images for gem5-resources."]
-    cache-from = ["${CACHE_PREFIX}/qemu-riscv-env:${CACHE_TAG}"]
-    cache-to = ["${CACHE_PREFIX}/qemu-riscv-env:${CACHE_TAG}"]
-    tags=["${IMAGE_URI}/qemu-riscv-env:${TAG}"]
-}
-
 
 group "clang-compilers" {
   targets = [
@@ -94,14 +83,20 @@ group "clang-compilers" {
     "clang-version-16",
     "clang-version-17",
     "clang-version-18",
-    "clang-version-19"
+    "clang-version-19",
+    "clang-version-20",
+    "clang-version-21",
+    "clang-version-22",
+    "clang-version-23"
   ]
 }
 
+# Ubuntu 26.04 does not provide Clang 14 through 16 packages.
 target "clang-version-14" {
   inherits = ["common"]
   annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a Clang v14 compiler."]
   args = {
+    base = "${IMAGE_URI}/ubuntu-24.04_all-dependencies:${TAG}"
     version = "14"
   }
   context = "clang-compiler"
@@ -114,6 +109,7 @@ target "clang-version-15" {
   inherits = ["common"]
   annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a Clang v15 compiler."]
   args = {
+    base = "${IMAGE_URI}/ubuntu-24.04_all-dependencies:${TAG}"
     version = "15"
   }
   context = "clang-compiler"
@@ -126,6 +122,7 @@ target "clang-version-16" {
   inherits = ["common"]
   annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a Clang v16 compiler."]
   args = {
+    base = "${IMAGE_URI}/ubuntu-24.04_all-dependencies:${TAG}"
     version = "16"
   }
   context = "clang-compiler"
@@ -134,10 +131,12 @@ target "clang-version-16" {
   tags = ["${IMAGE_URI}/clang-version-16:${TAG}"]
 }
 
+# These Clang versions select an incompatible GCC 16 installation on 26.04.
 target "clang-version-17" {
   inherits = ["common"]
   annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a Clang v17 compiler."]
   args = {
+    base = "${IMAGE_URI}/ubuntu-24.04_all-dependencies:${TAG}"
     version = "17"
   }
   context = "clang-compiler"
@@ -150,6 +149,7 @@ target "clang-version-18" {
   inherits = ["common"]
   annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a Clang v18 compiler."]
   args = {
+    base = "${IMAGE_URI}/ubuntu-24.04_all-dependencies:${TAG}"
     version = "18"
   }
   context = "clang-compiler"
@@ -162,6 +162,7 @@ target "clang-version-19" {
   inherits = ["common"]
   annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a Clang v19 compiler."]
   args = {
+    base = "${IMAGE_URI}/ubuntu-24.04_all-dependencies:${TAG}"
     version = "19"
   }
   context = "clang-compiler"
@@ -170,18 +171,79 @@ target "clang-version-19" {
   tags = ["${IMAGE_URI}/clang-version-19:${TAG}"]
 }
 
+target "clang-version-20" {
+  inherits = ["common"]
+  annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a Clang v20 compiler."]
+  args = {
+    base = "${IMAGE_URI}/ubuntu-26.04_all-dependencies:${TAG}"
+    version = "20"
+    libstdcxx_version = "16"
+  }
+  context = "clang-compiler"
+  cache-from = ["${CACHE_PREFIX}/clang-version-20:${CACHE_TAG}"]
+  cache-to = ["${CACHE_PREFIX}/clang-version-20:${CACHE_TAG}"]
+  tags = ["${IMAGE_URI}/clang-version-20:${TAG}"]
+}
+
+target "clang-version-21" {
+  inherits = ["common"]
+  annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a Clang v21 compiler."]
+  args = {
+    base = "${IMAGE_URI}/ubuntu-26.04_all-dependencies:${TAG}"
+    version = "21"
+    libstdcxx_version = "16"
+  }
+  context = "clang-compiler"
+  cache-from = ["${CACHE_PREFIX}/clang-version-21:${CACHE_TAG}"]
+  cache-to = ["${CACHE_PREFIX}/clang-version-21:${CACHE_TAG}"]
+  tags = ["${IMAGE_URI}/clang-version-21:${TAG}"]
+}
+
+target "clang-version-22" {
+  inherits = ["common"]
+  annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a Clang v22 compiler."]
+  args = {
+    base = "${IMAGE_URI}/ubuntu-26.04_all-dependencies:${TAG}"
+    version = "22"
+    libstdcxx_version = "16"
+  }
+  context = "clang-compiler"
+  cache-from = ["${CACHE_PREFIX}/clang-version-22:${CACHE_TAG}"]
+  cache-to = ["${CACHE_PREFIX}/clang-version-22:${CACHE_TAG}"]
+  tags = ["${IMAGE_URI}/clang-version-22:${TAG}"]
+}
+
+target "clang-version-23" {
+  inherits = ["common"]
+  annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a Clang v23 compiler."]
+  args = {
+    base = "${IMAGE_URI}/ubuntu-26.04_all-dependencies:${TAG}"
+    version = "23"
+    libstdcxx_version = "16"
+    llvm_repository = "resolute"
+  }
+  context = "clang-compiler"
+  cache-from = ["${CACHE_PREFIX}/clang-version-23:${CACHE_TAG}"]
+  cache-to = ["${CACHE_PREFIX}/clang-version-23:${CACHE_TAG}"]
+  tags = ["${IMAGE_URI}/clang-version-23:${TAG}"]
+}
+
 group "gcc-compilers" {
   targets = [
     "gcc-version-11",
     "gcc-version-12",
     "gcc-version-13",
-    "gcc-version-14"
+    "gcc-version-14",
+    "gcc-version-15",
+    "gcc-version-16"
   ]
 }
+# Ubuntu 26.04's Protobuf needs a newer C++ runtime than these GCC packages.
 target "gcc-version-11" {
   inherits = ["common"]
   annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a GCC v11 compiler."]
   args = {
+    base = "${IMAGE_URI}/ubuntu-24.04_all-dependencies:${TAG}"
     version = "11"
   }
   context = "gcc-compiler"
@@ -194,6 +256,7 @@ target "gcc-version-12" {
   inherits = ["common"]
   annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a GCC v12 compiler."]
   args = {
+    base = "${IMAGE_URI}/ubuntu-24.04_all-dependencies:${TAG}"
     version = "12"
   }
   context = "gcc-compiler"
@@ -206,6 +269,7 @@ target "gcc-version-13" {
   inherits = ["common"]
   annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a GCC v13 compiler."]
   args = {
+    base = "${IMAGE_URI}/ubuntu-24.04_all-dependencies:${TAG}"
     version = "13"
   }
   context = "gcc-compiler"
@@ -218,6 +282,7 @@ target "gcc-version-14" {
   inherits = ["common"]
   annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a GCC v14 compiler."]
   args = {
+    base = "${IMAGE_URI}/ubuntu-26.04_all-dependencies:${TAG}"
     version = "14"
   }
   context = "gcc-compiler"
@@ -226,11 +291,44 @@ target "gcc-version-14" {
   tags = ["${IMAGE_URI}/gcc-version-14:${TAG}"]
 }
 
+target "gcc-version-15" {
+  inherits = ["common"]
+  annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a GCC v15 compiler."]
+  contexts = {
+    base = "target:ubuntu-26-04_all-dependencies"
+  }
+  args = {
+    base = "base"
+    version = "15"
+  }
+  context = "gcc-compiler"
+  cache-from = ["${CACHE_PREFIX}/gcc-version-15:${CACHE_TAG}"]
+  cache-to = ["${CACHE_PREFIX}/gcc-version-15:${CACHE_TAG}"]
+  tags = ["${IMAGE_URI}/gcc-version-15:${TAG}"]
+}
+
+target "gcc-version-16" {
+  inherits = ["common"]
+  annotations = ["index,manifest:org.opencontainers.image.description=An image with all dependencies for building gem5 with a GCC v16 compiler."]
+  contexts = {
+    base = "target:ubuntu-26-04_all-dependencies"
+  }
+  args = {
+    base = "base"
+    version = "16"
+  }
+  context = "gcc-compiler"
+  cache-from = ["${CACHE_PREFIX}/gcc-version-16:${CACHE_TAG}"]
+  cache-to = ["${CACHE_PREFIX}/gcc-version-16:${CACHE_TAG}"]
+  tags = ["${IMAGE_URI}/gcc-version-16:${TAG}"]
+}
+
 group "ubuntu-releases" {
   targets=[
+    "ubuntu-26-04_all-dependencies",
     "ubuntu-24-04_all-dependencies",
     "ubuntu-22-04_all-dependencies",
-    "ubuntu-24-04_min-dependencies"
+    "ubuntu-26-04_min-dependencies"
   ]
 }
 
@@ -243,6 +341,15 @@ target "ubuntu-24-04_all-dependencies" {
   tags = ["${IMAGE_URI}/ubuntu-24.04_all-dependencies:${TAG}"]
 }
 
+target "ubuntu-26-04_all-dependencies" {
+  inherits = ["common"]
+  annotations = ["index,manifest:org.opencontainers.image.description=An Ubuntu 26.04 image with all dependencies required for building and running gem5."]
+  context = "ubuntu-26.04_all-dependencies"
+  cache-from = ["${CACHE_PREFIX}/ubuntu-26.04_all-dependencies:${CACHE_TAG}"]
+  cache-to = ["${CACHE_PREFIX}/ubuntu-26.04_all-dependencies:${CACHE_TAG}"]
+  tags = ["${IMAGE_URI}/ubuntu-26.04_all-dependencies:${TAG}"]
+}
+
 target "ubuntu-22-04_all-dependencies" {
   inherits = ["common"]
   annotations = ["index,manifest:org.opencontainers.image.description=An Ubuntu 22.04 image with all dependencies required for building and running gem5."]
@@ -252,22 +359,13 @@ target "ubuntu-22-04_all-dependencies" {
   tags = ["${IMAGE_URI}/ubuntu-22.04_all-dependencies:${TAG}"]
 }
 
-target "ubuntu-24-04_min-dependencies" {
+target "ubuntu-26-04_min-dependencies" {
   inherits = ["common"]
-  annotations = ["index,manifest:org.opencontainers.image.description=An Ubuntu 24.04 image with the minimum dependencies required for building and running gem5."]
-  context = "ubuntu-24.04_min-dependencies"
-  cache-from = ["${CACHE_PREFIX}/ubuntu-24.04_min-dependencies:${CACHE_TAG}"]
-  cache-to = ["${CACHE_PREFIX}/ubuntu-24.04_min-dependencies:${CACHE_TAG}"]
-  tags = ["${IMAGE_URI}/ubuntu-24.04_min-dependencies:${TAG}"]
-}
-
-target "gcn-gpu" {
-  inherits = ["common"]
-  platforms = ["linux/amd64"] # Only build for x86.
-  context = "gcn-gpu"
-  cache-from = ["${CACHE_PREFIX}/gcn-gpu:${CACHE_TAG}"]
-  cache-to = ["${CACHE_PREFIX}/gcn-gpu:${CACHE_TAG}"]
-  tags = ["${IMAGE_URI}/gcn-gpu:${TAG}"]
+  annotations = ["index,manifest:org.opencontainers.image.description=An Ubuntu 26.04 image with the minimum dependencies required for building and running gem5."]
+  context = "ubuntu-26.04_min-dependencies"
+  cache-from = ["${CACHE_PREFIX}/ubuntu-26.04_min-dependencies:${CACHE_TAG}"]
+  cache-to = ["${CACHE_PREFIX}/ubuntu-26.04_min-dependencies:${CACHE_TAG}"]
+  tags = ["${IMAGE_URI}/ubuntu-26.04_min-dependencies:${TAG}"]
 }
 
 target "gpu-fs" {
@@ -303,6 +401,6 @@ target "devcontainer" {
   dependencies = ["devcontainer"]
   context = "devcontainer"
   cache-from = ["${CACHE_PREFIX}/devcontainer:${CACHE_TAG}"]
-  cache-to = ["${CACHE_PREFIX}/devcontainer:${CACHE_TAG}"]
+  cache-to = ["${CACHE_PREFIX}/devcontainer:${CACHE_TAG},mode=max"]
   tags = ["${IMAGE_URI}/devcontainer:${TAG}"]
 }

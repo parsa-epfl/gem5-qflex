@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2023 ARM Limited
+ * Copyright (c) 2026 Google LLC
  * All rights reserved
  *
  * The license below extends only to copyright in the software and shall
@@ -68,6 +69,7 @@ RubyPrefetcherProxy::RubyPrefetcherProxy(AbstractController* _parent,
             cacheCntrl->params().system,
             cacheCntrl->getProbeManager(),
             cacheCntrl->m_ruby_system->getBlockSizeBytes());
+        prefetcher->setCacheAccessor(this);
     }
 }
 
@@ -165,8 +167,8 @@ RubyPrefetcherProxy::notifyPfHit(const RequestPtr& req, bool is_read,
 {
     assert(ppHit);
     assert(req);
-    Packet pkt(req, is_read ? Packet::makeReadCmd(req) :
-                              Packet::makeWriteCmd(req));
+    Packet pkt(req, is_read ? Packet::makeReadCmd(req).responseCommand()
+                            : Packet::makeWriteCmd(req));
     // NOTE: for now we only communicate physical address with prefetchers
     pkt.dataStaticConst<uint8_t>(data_blk.getData(getOffset(req->getPaddr()),
                                   pkt.getSize()));
@@ -198,9 +200,8 @@ RubyPrefetcherProxy::notifyPfFill(const RequestPtr& req,
 {
     assert(ppFill);
     assert(req);
-    Packet pkt(req, Packet::makeReadCmd(req));
-    if (from_pf)
-        pkt.cmd = Packet::Command::HardPFReq;
+    Packet pkt(req, from_pf ? MemCmd::HardPFResp
+                            : Packet::makeReadCmd(req).responseCommand());
     // NOTE: for now we only communicate physical address with prefetchers
     pkt.dataStaticConst<uint8_t>(data_blk.getData(getOffset(req->getPaddr()),
                                   pkt.getSize()));

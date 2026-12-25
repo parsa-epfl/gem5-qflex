@@ -34,7 +34,7 @@
 // Bitfield definitions.
 //
 def bitfield RVTYPE rv_type;
-def bitfield ENABLE_ZCD enable_zcd;
+def bitfield HAS_ZCD has_zcd;
 
 def bitfield QUADRANT <1:0>;
 def bitfield OPCODE5 <6:2>;
@@ -96,6 +96,8 @@ def bitfield FUNCT2 <26:25>;
 def bitfield AMOFUNCT <31:27>;
 def bitfield AQ <26>;
 def bitfield RL <25>;
+def bitfield RDLSB <7>;
+def bitfield RS2LSB <20>;
 
 // Compressed
 def bitfield COPCODE <15:13>;
@@ -130,6 +132,7 @@ def bitfield CIMM5 <6:2>;
 def bitfield CIMM3 <12:10>;
 def bitfield CIMM2 <6:5>;
 def bitfield CIMM1 <12>;
+def bitfield CMOPSEL <12:2>;
 
 // Pseudo instructions
 def bitfield M5FUNC <31:25>;
@@ -142,6 +145,7 @@ def bitfield KFUNCT5    <29:25>;
 def bitfield BS         <31:30>;
 
 // Vector instructions
+def bitfield VSEW       vtype8.vsew;
 def bitfield VFUNCT6    vfunct6;
 def bitfield VFUNCT5    vfunct5;
 def bitfield VFUNCT3    vfunct3;
@@ -167,3 +171,7 @@ def bitfield SIMM3      simm3;
 
 // Zvbb
 def bitfield BIT26      <26>;
+
+// Zihintntl
+def bitfield NTLHINT    <24:7>;
+def bitfield CNTLHINT   <11:2>;

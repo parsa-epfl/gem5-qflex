@@ -142,7 +142,11 @@ class PhysicalMemory : public Serializable
     std::string _name;
 
     // Global address map
-    AddrRangeMap<AbstractMemory*, 1> addrMap;
+    AddrRangeMap<AbstractMemory *> addrMap;
+
+    // Valid address map. Used to quickly check if an address is valid.
+    // This ignores all interleaving, unlike the addrMap above.
+    std::vector<std::pair<Addr, Addr>> validAddrMap;
 
     // All address-mapped memories
     std::vector<AbstractMemory*> memories;
@@ -157,6 +161,8 @@ class PhysicalMemory : public Serializable
     uint64_t sharedBackstoreSize;
 
     long pageSize;
+
+    const bool isSparseRestore;
 
     // The physical memory used to provide the memory in the simulated
     // system
@@ -178,20 +184,21 @@ class PhysicalMemory : public Serializable
      * @param kvm_map Should KVM map this memory for the guest
      */
     void createBackingStore(AddrRange range,
-                            const std::vector<AbstractMemory*>& _memories,
-                            bool conf_table_reported,
-                            bool in_addr_map, bool kvm_map);
+                            const std::vector<AbstractMemory *> &_memories,
+                            bool conf_table_reported, bool in_addr_map,
+                            bool kvm_map);
 
   public:
 
     /**
      * Create a physical memory object, wrapping a number of memories.
      */
-    PhysicalMemory(const std::string& _name,
-                   const std::vector<AbstractMemory*>& _memories,
+    PhysicalMemory(const std::string &_name,
+                   const std::vector<AbstractMemory *> &_memories,
                    bool mmap_using_noreserve,
-                   const std::string& shared_backstore,
-                   bool auto_unlink_shared_backstore);
+                   const std::string &shared_backstore,
+                   bool auto_unlink_shared_backstore,
+                   bool is_sparse_restore = false);
 
     /**
      * Unmap all the backing store we have used.
@@ -280,9 +287,12 @@ class PhysicalMemory : public Serializable
      * @param store_id Unique identifier of this backing store
      * @param range The address range of this backing store
      * @param pmem The host pointer to this backing store
+     * @param shm_fd Shared memory file of the store, or -1
+     * @param shm_offset Offset of the store in shm_fd
      */
     void serializeStore(CheckpointOut &cp, unsigned int store_id,
-                        AddrRange range, uint8_t* pmem) const;
+                        AddrRange range, uint8_t *pmem, int shm_fd = -1,
+                        off_t shm_offset = 0) const;
 
     /**
      * Unserialize the memories in the system. As with the

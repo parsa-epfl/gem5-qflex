@@ -45,7 +45,7 @@ from typing import Type
 from code_formatter import code_formatter
 
 
-def write_cc_file(sim_object: Type, use_python: bool, param_cc: str):
+def write_cc_file(sim_object: type, use_python: bool, param_cc: str):
     """Write the parameter C++ source file for a SimObject.
 
     This function generates a C++ source file that defines the
@@ -58,7 +58,7 @@ def write_cc_file(sim_object: Type, use_python: bool, param_cc: str):
     """
 
     # Need to import after the importer is installed
-    from m5.objects.SimObject import PyBindProperty
+    from m5.SimObject import PyBindProperty
 
     code = code_formatter()
 
@@ -75,12 +75,7 @@ def write_cc_file(sim_object: Type, use_python: bool, param_cc: str):
 
     # only include pybind if python is enabled in the build
     if use_python:
-        code("""#include "pybind11/pybind11.h"
-#include "pybind11/stl.h"
-
-#include <type_traits>
-
-#include "base/compiler.hh"
+        code("""#include "python/sim_object_bindings.hh"
 #include "params/$sim_object.hh"
 #include "sim/init.hh"
 #include "sim/sim_object.hh"
@@ -178,6 +173,12 @@ py::module_ m = m_internal.def_submodule("param_${sim_object}");
                 'm, "${py_class_name}")'
             )
         code.indent()
+        if getattr(sim_object, "cxx_base", True) is not None:
+            code(
+                '.def("getCapsule", [](${{sim_object.cxx_class}} *obj) '
+                "-> py::capsule { return py::capsule("
+                'static_cast<gem5::SimObject*>(obj), "gem5::SimObject"); })'
+            )
         for exp in sim_object.cxx_exports:
             exp.export(code, sim_object.cxx_class)
         code(";")

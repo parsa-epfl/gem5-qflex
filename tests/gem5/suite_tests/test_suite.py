@@ -45,8 +45,8 @@ def test_suite(
     id: str,
     isa: str,
     is_fs: bool,
-    version: Optional[str] = None,
-    to_tick: Optional[int] = None,
+    version: str | None = None,
+    to_tick: int | None = None,
 ):
     name = f"suite-{id}_{isa}_suite_test"
 
@@ -101,7 +101,7 @@ test_suite(
 )
 
 test_suite(
-    id="npb-benchmark-suite",
+    id="x86-ubuntu-24.04-npb-suite",
     isa="x86",
     to_tick=10000000000,
     is_fs=True,
@@ -109,7 +109,7 @@ test_suite(
 )
 
 test_suite(
-    id="gapbs-benchmark-suite",
+    id="x86-ubuntu-24.04-gapbs-suite",
     isa="x86",
     to_tick=10000000000,
     is_fs=True,

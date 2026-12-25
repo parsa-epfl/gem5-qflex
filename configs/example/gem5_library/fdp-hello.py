@@ -173,9 +173,6 @@ class CacheHierarchy(PrivateL1PrivateL2CacheHierarchy):
                 pf = FetchDirectedPrefetcher(
                     use_virtual_addresses=True, cpu=cpu
                 )
-                # Optionally register the cache to prefetch into to enable
-                # cache snooping
-                pf.registerCache(self.l1icaches[i])
                 self.l1icaches[i].prefetcher.prefetchers.append(pf)
 
             self.l1icaches[i].prefetcher.prefetchers.append(
@@ -246,7 +243,10 @@ cache_hierarchy = CacheHierarchy(
 # Next setup the decoupled front-end. Its implemented in the O3 core.
 # Create the processor with one core
 processor = SimpleProcessor(
-    cpu_type=CPUTypes.O3, isa=isa_choices[args.isa], num_cores=1
+    cpu_type=CPUTypes.O3,
+    isa=isa_choices[args.isa],
+    num_cores=1,
+    clk_freq="3GHz",
 )
 
 for core in processor.cores:

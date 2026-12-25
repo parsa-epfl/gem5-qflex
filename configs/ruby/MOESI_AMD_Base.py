@@ -34,6 +34,7 @@ from common import FileSystemConfig
 import m5
 from m5.defines import buildEnv
 from m5.objects import *
+from m5.proxy import Parent
 from m5.util import addToPath
 
 from .Ruby import (
@@ -195,7 +196,7 @@ class DirCntrl(MOESI_AMD_Base_Directory_Controller, CntrlBase):
 
         self.addr_ranges = dir_ranges
         self.directory = RubyDirectoryMemory(
-            block_size=ruby_system.block_size_bytes
+            block_size=Parent.ruby_system.block_size_bytes
         )
 
         self.L3CacheMemory = L3Cache()
@@ -424,7 +425,7 @@ def create_system(
                 size=options.l3_size,
                 line_size=options.cacheline_size,
                 assoc=options.l3_assoc,
-                cpus=[n for n in range(options.num_cpus)],
+                cpus=[*range(options.num_cpus)],
             )
 
     # Assuming no DMA devices

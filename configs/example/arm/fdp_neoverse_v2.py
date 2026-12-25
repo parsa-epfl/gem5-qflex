@@ -156,9 +156,6 @@ class CacheHierarchy(PrivateL1PrivateL2CacheHierarchy):
                 pf = FetchDirectedPrefetcher(
                     use_virtual_addresses=True, cpu=cpu
                 )
-                # Optionally register the cache to prefetch into to enable
-                # cache snooping
-                pf.registerCache(self.l1icaches[i])
                 self.l1icaches[i].prefetcher.prefetchers.append(pf)
 
             self.l1icaches[i].prefetcher.prefetchers.append(
@@ -223,7 +220,8 @@ cache_hierarchy = CacheHierarchy()
 # Create the processor with one core
 
 processor = BaseCPUProcessor(
-    cores=[BaseCPUCore(neoverse_v2.NeoverseV2(), isa=ISA.ARM)]
+    cores=[BaseCPUCore(neoverse_v2.NeoverseV2(), isa=ISA.ARM)],
+    clk_freq="3GHz",
 )
 
 for core in processor.cores:

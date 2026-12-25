@@ -73,6 +73,9 @@ class Linux : public OperatingSystem
     typedef uint32_t gid_t;
     //@}
 
+    /// Linux limit for the number of iovecs in readv() and writev().
+    static const int TGT_UIO_MAXIOV = 1024;
+
     /// Stat buffer.  Note that we can't call it 'stat' since that
     /// gets #defined to something else on some systems. This type
     /// can be specialized by architecture specific "Linux" classes
@@ -234,6 +237,7 @@ class Linux : public OperatingSystem
     static const int TGT_RUSAGE_SELF     = 0;
     static const int TGT_RUSAGE_CHILDREN = -1;
     static const int TGT_RUSAGE_BOTH     = -2;
+    static const int TGT_RUSAGE_THREAD = 1;
 
     struct rusage
     {
@@ -336,6 +340,19 @@ class Linux : public OperatingSystem
     static const unsigned TGT_WEXITED               = 0x00000004;
     static const unsigned TGT_WCONTINUED            = 0x00000008;
     static const unsigned TGT_WNOWAIT               = 0x01000000;
+
+    static const unsigned TGT_CLOCK_REALTIME = 0x00000000;
+    static const unsigned TGT_CLOCK_MONOTONIC = 0x00000001;
+    static const unsigned TGT_CLOCK_PROCESS_CPUTIME = 0x00000002;
+    static const unsigned TGT_CLOCK_THREAD_CPUTIME = 0x00000003;
+    static const unsigned TGT_CLOCK_MONOTONIC_RAW = 0x00000004;
+    static const unsigned TGT_CLOCK_REALTIME_COARSE = 0x00000005;
+    static const unsigned TGT_CLOCK_MONOTONIC_COARSE = 0x00000006;
+    static const unsigned TGT_CLOCK_BOOTTIME = 0x00000007;
+    static const unsigned TGT_CLOCK_REALTIME_ALARM = 0x00000008;
+    static const unsigned TGT_CLOCK_BOOTTIME_ALARM = 0x00000009;
+    static const unsigned TGT_CLOCK_TAI = 0x0000000b;
+    static const unsigned TGT_MAX_CLOCKS = 0x00000010;
 };  // class Linux
 
 } // namespace gem5

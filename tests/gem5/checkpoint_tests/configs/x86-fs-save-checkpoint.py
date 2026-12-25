@@ -71,7 +71,9 @@ cache_hierarchy = PrivateL1PrivateL2WalkCacheHierarchy(
 memory = SingleChannelDDR3_1600(size="1GiB")
 
 # Setup a single core Processor.
-processor = SimpleProcessor(cpu_type=CPUTypes.O3, isa=ISA.X86, num_cores=1)
+processor = SimpleProcessor(
+    cpu_type=CPUTypes.O3, isa=ISA.X86, num_cores=1, clk_freq="3GHz"
+)
 
 # Setup the board.
 board = X86Board(
@@ -82,9 +84,10 @@ board = X86Board(
 )
 
 # Set the Full System workload.
-board.set_kernel_disk_workload(
-    kernel=obtain_resource("x86-linux-kernel-5.4.49"),
-    disk_image=obtain_resource("x86-ubuntu-18.04-img"),
+board.set_workload(
+    obtain_resource(
+        "x86-ubuntu-24.04-boot-with-systemd", resource_version="5.0.0"
+    )
 )
 
 sim = Simulator(board=board, full_system=True, max_ticks=10**6)

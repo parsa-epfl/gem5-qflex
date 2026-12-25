@@ -37,7 +37,6 @@
 
 from m5.objects.Clint import Clint
 from m5.objects.PciHost import GenericPciHost
-from m5.objects.PciUpstream import PciBus
 from m5.objects.Platform import Platform
 from m5.objects.Plic import Plic
 from m5.objects.PMAChecker import PMAChecker
@@ -189,7 +188,6 @@ class HiFive(HiFiveBase):
         pci_pio_base=0x2F000000,
         pci_mem_base=0x40000000,
     )
-    pci_bus = PciBus()
 
     # Uart
     uart = RiscvUart8250(pio_addr=0x10000000)
@@ -250,7 +248,8 @@ class HiFive(HiFiveBase):
     _cpu_count = 0
 
     def annotateCpuDeviceNode(self, cpu, state):
-        cpu.append(FdtPropertyStrings("mmu-type", "riscv,sv48"))
+        core = self.system.unproxy(self).cpu[self._cpu_count]
+        cpu.append(FdtPropertyStrings("mmu-type", core.isa[0].get_mmu_type()))
         cpu.append(FdtPropertyStrings("status", "okay"))
         cpu.append(FdtPropertyStrings("riscv,isa", "rv64imafdc"))
         cpu.appendCompatible(["riscv"])
@@ -261,8 +260,7 @@ class HiFive(HiFiveBase):
         int_node.append(FdtProperty("interrupt-controller"))
         int_node.appendCompatible("riscv,cpu-intc")
 
-        cpus = self.system.unproxy(self).cpu
-        phandle = int_state.phandle(cpus[self._cpu_count])
+        phandle = int_state.phandle(core)
         self._cpu_count += 1
         int_node.append(FdtPropertyWords("phandle", [phandle]))
 

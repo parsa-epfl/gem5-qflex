@@ -12,6 +12,7 @@
  * modified or unmodified, in source code or in binary form.
  *
  * Copyright (c) 2001-2005 The Regents of The University of Michigan
+ * Copyright (c) 2026 Google LLC
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -40,6 +41,7 @@
 
 #include "arch/arm/mmu.hh"
 
+#include "arch/arm/faults.hh"
 #include "arch/arm/isa.hh"
 #include "arch/arm/mpam.hh"
 #include "arch/arm/reg_abi.hh"
@@ -318,6 +320,53 @@ MMU::finalizePhysical(const RequestPtr &req,
     return NoFault;
 }
 
+bool
+MMU::checkAlignmentFault(const RequestPtr &req, Addr vaddr,
+                         const CachedState &state) const
+{
+    const Request::Flags &flags = req->getFlags();
+    const unsigned align_bits = flags & AlignmentMask;
+    if ((vaddr & mask(align_bits)) == 0) {
+        return false;
+    }
+
+    if (state.sctlr.a) {
+        return true;
+    }
+
+    if (flags & AllowUnaligned) {
+        return false;
+    }
+
+    // Armv8.4-A FEAT_LSE2: when SCTLR_ELx.A == 0, unaligned AArch64 atomics
+    // and exclusives within a single 16-byte aligned granule do not generate
+    // an Alignment fault. Acquire/release accesses also avoid faulting when
+    // SCTLR_ELx.nAA == 1 or within a 16-byte granule. Gate on the PE's active
+    // execution width (not state.aarch64, which reflects the translation
+    // regime or EL2 width under directToStage2), and do not relax Stage 1
+    // MMU-off StronglyOrdered accesses under directToStage2 when HCR.DC == 0.
+    // Device/StronglyOrdered memory still enforces natural alignment later in
+    // translateMmuOff / translateMmuOn / checkPermissions*.
+    const bool aarch64_pe = opModeIs64(
+        static_cast<OperatingMode>(static_cast<uint8_t>(state.cpsr.mode)));
+    const bool s1_mmu_off_device =
+        state.isStage2 && !state.sctlr.m && !state.hcr.dc;
+    if (aarch64_pe && !s1_mmu_off_device &&
+        _release->has(ArmExtension::FEAT_LSE2)) {
+        const Addr access_size = Addr(1) << align_bits;
+        const bool crosses_16b = ((vaddr & 0xF) + access_size) > 16;
+
+        if (req->isAtomic() || req->isLLSC()) {
+            return crosses_16b;
+        }
+
+        if (req->isAcquire() || req->isAcquirePC() || req->isRelease()) {
+            return !state.sctlr.naa && crosses_16b;
+        }
+    }
+
+    return true;
+}
 
 Fault
 MMU::translateSe(const RequestPtr &req, ThreadContext *tc, Mode mode,
@@ -333,27 +382,20 @@ MMU::translateSe(const RequestPtr &req, ThreadContext *tc, Mode mode,
     } else {
         vaddr = vaddr_tainted;
     }
-    Request::Flags flags = req->getFlags();
 
     bool is_fetch = (mode == Execute);
     bool is_write = (mode == Write);
 
-    if (!is_fetch) {
-        if (state.sctlr.a || !(flags & AllowUnaligned)) {
-            if (vaddr & mask(flags & AlignmentMask)) {
-                // LPAE is always disabled in SE mode
-                return std::make_shared<DataAbort>(
-                    vaddr_tainted,
-                    DomainType::NoAccess, is_write,
-                    ArmFault::AlignmentFault, state.isStage2,
-                    TranMethod::VmsaTran);
-            }
-        }
+    if (!is_fetch && checkAlignmentFault(req, vaddr, state)) {
+        // LPAE is always disabled in SE mode
+        return std::make_shared<DataAbort>(
+            vaddr_tainted, DomainType::NoAccess, is_write,
+            ArmFault::AlignmentFault, state.isStage2, TranMethod::VmsaTran);
     }
 
     Process *p = tc->getProcessPtr();
     if (const auto pte = p->pTable->lookup(vaddr); !pte) {
-        return std::make_shared<GenericPageTableFault>(vaddr_tainted);
+        return std::make_shared<GenericPageTableFault>(vaddr);
     } else {
         req->setPaddr(pte->paddr + p->pTable->pageOffset(vaddr));
 
@@ -390,7 +432,7 @@ MMU::checkPermissions(TlbEntry *te, const RequestPtr &req, Mode mode,
                       CachedState &state)
 {
     // a data cache maintenance instruction that operates by MVA does
-    // not generate a Data Abort exeception due to a Permission fault
+    // not generate a Data Abort exception due to a Permission fault
     if (req->isCacheMaintenance()) {
         return NoFault;
     }
@@ -401,7 +443,7 @@ MMU::checkPermissions(TlbEntry *te, const RequestPtr &req, Mode mode,
     bool is_write  = (mode == Write);
     bool is_priv   = state.isPriv && !(flags & UserMode);
 
-    // Get the translation type from the actuall table entry
+    // Get the translation type from the actual table entry
     TranMethod tran_method = te->longDescFormat ?
         TranMethod::LpaeTran : TranMethod::VmsaTran;
 
@@ -413,7 +455,7 @@ MMU::checkPermissions(TlbEntry *te, const RequestPtr &req, Mode mode,
         (te->mtype != TlbEntry::MemoryType::Normal)) {
         return std::make_shared<DataAbort>(
             vaddr, te->domain, is_write,
-            ArmFault::PermissionLL + te->lookupLevel,
+            llFaultSource(ArmFault::PermissionLL, te->lookupLevel),
             state.isStage2, tran_method);
     }
 
@@ -455,12 +497,12 @@ MMU::checkPermissions(TlbEntry *te, const RequestPtr &req, Mode mode,
                 // address reported in FAR
                 return std::make_shared<PrefetchAbort>(
                     req->getPC(),
-                    ArmFault::DomainLL + te->lookupLevel,
+                    llFaultSource(ArmFault::DomainLL, te->lookupLevel),
                     state.isStage2, tran_method);
             } else
                 return std::make_shared<DataAbort>(
                     vaddr, te->domain, is_write,
-                    ArmFault::DomainLL + te->lookupLevel,
+                    llFaultSource(ArmFault::DomainLL, te->lookupLevel),
                     state.isStage2, tran_method);
           case 1:
             // Continue with permissions check
@@ -551,7 +593,7 @@ MMU::checkPermissions(TlbEntry *te, const RequestPtr &req, Mode mode,
         // cache line and should not be the address reported in FAR
         return std::make_shared<PrefetchAbort>(
             req->getPC(),
-            ArmFault::PermissionLL + te->lookupLevel,
+            llFaultSource(ArmFault::PermissionLL, te->lookupLevel),
             state.isStage2, tran_method);
     } else if (abt | hapAbt) {
         stats.permsFaults++;
@@ -559,7 +601,7 @@ MMU::checkPermissions(TlbEntry *te, const RequestPtr &req, Mode mode,
                " write:%d\n", ap, is_priv, is_write);
         return std::make_shared<DataAbort>(
             vaddr, te->domain, is_write,
-            ArmFault::PermissionLL + te->lookupLevel,
+            llFaultSource(ArmFault::PermissionLL, te->lookupLevel),
             state.isStage2 | !abt, tran_method);
     }
     return NoFault;
@@ -604,7 +646,7 @@ MMU::checkPermissions64(TlbEntry *te, const RequestPtr &req, Mode mode,
         (te->mtype != TlbEntry::MemoryType::Normal)) {
         return std::make_shared<DataAbort>(
             vaddr_tainted, te->domain, is_write,
-            ArmFault::PermissionLL + te->lookupLevel,
+            llFaultSource(ArmFault::PermissionLL, te->lookupLevel),
             state.isStage2, TranMethod::LpaeTran);
     }
 
@@ -661,7 +703,7 @@ MMU::checkPermissions64(TlbEntry *te, const RequestPtr &req, Mode mode,
             // cache line and should not be the address reported in FAR
             return std::make_shared<PrefetchAbort>(
                 req->getPC(),
-                ArmFault::PermissionLL + te->lookupLevel,
+                llFaultSource(ArmFault::PermissionLL, te->lookupLevel),
                 state.isStage2, TranMethod::LpaeTran);
         } else {
             stats.permsFaults++;
@@ -670,7 +712,7 @@ MMU::checkPermissions64(TlbEntry *te, const RequestPtr &req, Mode mode,
             return std::make_shared<DataAbort>(
                 vaddr_tainted, te->domain,
                 (is_atomic && !grant_read) ? false : is_write,
-                ArmFault::PermissionLL + te->lookupLevel,
+                llFaultSource(ArmFault::PermissionLL, te->lookupLevel),
                 state.isStage2, TranMethod::LpaeTran);
         }
     }
@@ -882,7 +924,7 @@ MMU::s1DirectPermBits64(TlbEntry *te, const RequestPtr &req, Mode mode,
 
     TranslationRegime regime = !is_priv ? TranslationRegime::EL10 :
                                           state.currRegime;
-    // Tranditional permission check.
+    // Traditional permission check.
     if (hasUnprivRegime(regime)) {
         bool pr = false;
         bool pw = false;
@@ -954,7 +996,7 @@ MMU::s1PermBits64(TlbEntry *te, const RequestPtr &req, Mode mode,
     bool grant = false;
     bool grant_read = true, grant_write = true, grant_exec = true;
 
-    // Check the feature of indirected premission.
+    // Check the feature of indirected permission.
     if (state.pie) {
         std::tie(grant_read, grant_write, grant_exec) =
             s1IndirectPermBits64(te, req, mode, tc, state, r, w, x);
@@ -1067,6 +1109,17 @@ MMU::translateMmuOff(ThreadContext *tc, const RequestPtr &req, Mode mode,
         temp_te.outerShareable = false;
     }
     temp_te.setAttributes(long_desc_format);
+    if (!is_fetch && !state.isStage2 &&
+        temp_te.mtype != TlbEntry::MemoryType::Normal &&
+        (vaddr & mask(req->getFlags() & AlignmentMask))) {
+        stats.alignFaults++;
+        const bool is_atomic = req->isAtomic() || req->isSwap();
+        return std::make_shared<DataAbort>(
+            req->getVaddr(), DomainType::NoAccess,
+            is_atomic ? false : mode == Write, ArmFault::AlignmentFault,
+            state.isStage2,
+            long_desc_format ? TranMethod::LpaeTran : TranMethod::VmsaTran);
+    }
     DPRINTF(MMU, "(No MMU) setting memory attributes: shareable: "
             "%d, innerAttrs: %d, outerAttrs: %d, stage2: %d\n",
             temp_te.shareable, temp_te.innerAttrs, temp_te.outerAttrs,
@@ -1187,17 +1240,12 @@ MMU::translateFs(const RequestPtr &req, ThreadContext *tc, Mode mode,
             req->setFlags(Request::STRICT_ORDER);
         }
     }
-    if (!is_fetch) {
-        if (state.sctlr.a || !(flags & AllowUnaligned)) {
-            if (vaddr & mask(flags & AlignmentMask)) {
-                stats.alignFaults++;
-                return std::make_shared<DataAbort>(
-                    vaddr_tainted,
-                    DomainType::NoAccess, is_write,
-                    ArmFault::AlignmentFault, state.isStage2,
-                    tran_method);
-            }
-        }
+    if (!is_fetch && checkAlignmentFault(req, vaddr, state)) {
+        stats.alignFaults++;
+        const bool is_atomic = req->isAtomic() || req->isSwap();
+        return std::make_shared<DataAbort>(
+            vaddr_tainted, DomainType::NoAccess, is_atomic ? false : is_write,
+            ArmFault::AlignmentFault, state.isStage2, tran_method);
     }
 
     bool vm = state.hcr.vm;
@@ -1339,7 +1387,7 @@ MMU::translateComplete(const RequestPtr &req, ThreadContext *tc,
 }
 
 vmid_t
-MMU::CachedState::getVMID(ThreadContext *tc) const
+MMU::CachedState::getVMID(ThreadContext *tc)
 {
     AA64MMFR1 mmfr1 = tc->readMiscReg(MISCREG_ID_AA64MMFR1_EL1);
     VTCR_t vtcr = tc->readMiscReg(MISCREG_VTCR_EL2);
@@ -1714,7 +1762,7 @@ MMU::getTE(TlbEntry **te, const RequestPtr &req, ThreadContext *tc, Mode mode,
         }
 
         // start translation table walk, pass variables rather than
-        // re-retreaving in table walker for speed
+        // re-retrieving in table walker for speed
         DPRINTF(MMU,
                 "TLB Miss: Starting hardware table walker for %#x(%d:%d)\n",
                 vaddr_tainted, state.asid, state.vmid);

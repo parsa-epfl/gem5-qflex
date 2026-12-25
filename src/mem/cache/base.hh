@@ -12,6 +12,7 @@
  * modified or unmodified, in source code or in binary form.
  *
  * Copyright (c) 2003-2005 The Regents of The University of Michigan
+ * Copyright (c) 2026 Google LLC
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -344,6 +345,8 @@ class BaseCache : public ClockedObject
 
         bool coalesce() const override
         { return cache.coalesce(); }
+
+        void notifyPrefetchReady() override;
 
     } accessor;
 
@@ -1276,7 +1279,8 @@ class BaseCache : public ClockedObject
         if (missCount) {
             --missCount;
             if (missCount == 0)
-                exitSimLoop("A cache reached the maximum miss count");
+                exitSimulationLoopClassic(
+                    "A cache reached the maximum miss count");
         }
     }
     void incHitCount(PacketPtr pkt)

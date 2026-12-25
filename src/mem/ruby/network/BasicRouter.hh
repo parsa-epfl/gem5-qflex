@@ -1,4 +1,16 @@
 /*
+ * Copyright (c) 2026 Arm Limited
+ * All rights reserved.
+ *
+ * The license below extends only to copyright in the software and shall
+ * not be construed as granting a license to any other intellectual
+ * property including but not limited to intellectual property relating
+ * to a hardware implementation of the functionality of the software
+ * licensed hereunder.  You may use the software subject to the license
+ * terms below provided that you ensure that this notice is replicated
+ * unmodified and in its entirety in all distributions of the software,
+ * modified or unmodified, in source code or in binary form.
+ *
  * Copyright (c) 2011 Advanced Micro Devices, Inc.
  * All rights reserved.
  *
@@ -33,6 +45,7 @@
 #include <string>
 #include <vector>
 
+#include "enums/RubyRouterType.hh"
 #include "params/BasicRouter.hh"
 #include "sim/clocked_object.hh"
 
@@ -51,12 +64,26 @@ class BasicRouter : public ClockedObject
     void init();
 
     void print(std::ostream& out) const;
+
+    uint32_t
+    getID() const
+    {
+        return m_id;
+    }
+
+    RubyRouterType
+    getRouterType() const
+    {
+        return m_router_type;
+    }
+
   protected:
     //
     // ID in relation to other routers in the system
     //
     uint32_t m_id;
     uint32_t m_latency;
+    RubyRouterType m_router_type;
 };
 
 inline std::ostream&

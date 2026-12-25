@@ -40,9 +40,12 @@
  */
 
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <memory>
 
 #include "base/inet.hh"
+#include "base/logging.hh"
 #include "base/trace.hh"
 #include "debug/Drain.hh"
 #include "debug/EthernetAll.hh"
@@ -109,9 +112,10 @@ IGbE::IGbE(const Params &p)
     memset(&flash, 0, EEPROM_SIZE * 2);
 
     // Set the MAC address
-    memcpy(flash, p.hardware_address.bytes(), ETH_ADDR_LEN);
-    for (int x = 0; x < ETH_ADDR_LEN / 2; x++)
+    memcpy(flash, p.hardware_address.bytes(), ETHER_ADDR_LEN);
+    for (int x = 0; x < ETHER_ADDR_LEN / 2; x++) {
         flash[x] = htobe(flash[x]);
+    }
 
     uint16_t csum = 0;
     for (int x = 0; x < EEPROM_SIZE; x++)
@@ -179,7 +183,14 @@ IGbE::readDevice(PacketPtr pkt)
     assert(bar == 0);
 
     // Only 32bit accesses allowed
-    assert(pkt->getSize() == 4);
+    if (pkt->getSize() != sizeof(uint32_t)) {
+        warn_once("IGbE::readDevice: Access size %u not supported "
+                  "(expected 4) to register %#x\n",
+                  pkt->getSize(), daddr);
+        std::memset(pkt->getPtr<uint8_t>(), 0, pkt->getSize());
+        pkt->makeAtomicResponse();
+        return pioDelay;
+    }
 
     DPRINTF(Ethernet, "Read device register %#X\n", daddr);
 
@@ -368,7 +379,13 @@ IGbE::writeDevice(PacketPtr pkt)
     assert(bar == 0);
 
     // Only 32bit accesses allowed
-    assert(pkt->getSize() == sizeof(uint32_t));
+    if (pkt->getSize() != sizeof(uint32_t)) {
+        warn_once("IGbE::writeDevice: Access size %u not supported "
+                  "(expected 4) to register %#x\n",
+                  pkt->getSize(), daddr);
+        pkt->makeAtomicResponse();
+        return pioDelay;
+    }
 
     DPRINTF(Ethernet, "Wrote device register %#X value %#X\n",
             daddr, pkt->getLE<uint32_t>());
@@ -460,10 +477,16 @@ IGbE::writeDevice(PacketPtr pkt)
         break;
       case REG_MDIC:
         regs.mdic = val;
+        if (regs.mdic.phyadd() != 1) {
+            warn("i8254xGBe: MDIC access to invalid PHY %u. "
+                 "Signaling error.\n",
+                 regs.mdic.phyadd());
+            regs.mdic.r(1); // Transaction complete
+            regs.mdic.e(1); // Transaction error
+            break;
+        }
         if (regs.mdic.i())
             panic("No support for interrupt on mdic complete\n");
-        if (regs.mdic.phyadd() != 1)
-            panic("No support for reading anything but phy\n");
         DPRINTF(Ethernet, "%s phy address %x\n",
                 regs.mdic.op() == 1 ? "Writing" : "Reading",
                 regs.mdic.regadd());

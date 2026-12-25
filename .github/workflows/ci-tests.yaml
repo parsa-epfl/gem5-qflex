@@ -14,34 +14,39 @@ concurrency:
 jobs:
     pre-commit:
     # runs on github hosted runner
-        runs-on: ubuntu-24.04
+        runs-on: ubuntu-26.04
+        cache-mode: read
         if: github.event.pull_request.draft == false
         steps:
-            - uses: actions/checkout@v4
-            - uses: actions/setup-python@v5
+            - uses: actions/checkout@v7
+            - uses: actions/setup-python@v7
               with:
                   python-version: '3.10'
-            - uses: pre-commit/action@v3.0.1
+            - uses: tox-dev/action-pre-commit-uv@v1.1.2
+              env:
+                  # Keep pre-commit's normal hook environment installation.
+                  DISABLE_PRE_COMMIT_UV_PATCH: '1'
+                  # Formatting runs in the separate clang-format-check job
+                  # so its failures remain advisory.
+                  SKIP: gem5-git-clang-format
 
     # Runs on the github hosted runner
-    # Iterates through all of the commits in the the PR and runs
-    # clang-format to make sure that nothing changes.
+    # Checks changed lines against the PR merge base with the same pinned
+    # clang-format version used by the local pre-commit hook.
     clang-format-check:
-        runs-on: ubuntu-24.04
+        runs-on: ubuntu-26.04
+        cache-mode: read
         if: github.event.pull_request.draft == false
         steps:
             - name: Checkout code
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
               with:
                   fetch-depth: 0  # Need full history to get the merge base
 
             - name: Setup Python
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7
               with:
                   python-version: '3.10'
-
-            - name: Install clang-format
-              run: sudo apt-get install -y clang-format
 
             - name: Get merge base commit
               id: get-base-commit
@@ -54,26 +59,15 @@ jobs:
                   echo "base_commit=$MERGE_BASE" >> $GITHUB_OUTPUT
 
             - name: Run clang-format check
-              run: |
-                  python util/run-git-clang-format.py --verbose --ci-pr-base-commit ${{ steps.get-base-commit.outputs.base_commit }}
-
-    get-date:
-    # We use the date to label caches. A cache is a a "hit" if the date is the
-    # request binary and date are the same as what is stored in the cache.
-    # This essentially means the first job to run on a given day for a given
-    # binary will always be a "miss" and will have to build the binary then
-    # upload it as that day's binary to upload. While this isn't the most
-    # efficient way to do this, the alternative was to run take a hash of the
-    # `src` directory contents and use it as a hash. We found there to be bugs
-    # with the hash function where this task would timeout. This approach is
-    # simple, works, and still provides some level of caching.
-        runs-on: ubuntu-24.04
-        outputs:
-            date: ${{ steps.date.outputs.date }}
-        steps:
-            - name: Get the current date
-              id: date
-              run: echo "date=$(date +'%Y-%m-%d')" >> $GITHUB_OUTPUT
+              uses: tox-dev/action-pre-commit-uv@v1.1.2
+              with:
+                  extra_args: >-
+                      gem5-git-clang-format
+                      --from-ref ${{ steps.get-base-commit.outputs.base_commit }}
+                      --to-ref HEAD
+              env:
+                  DISABLE_PRE_COMMIT_UV_PATCH: '1'
+                  GEM5_CI_PR_BASE_COMMIT: ${{ steps.get-base-commit.outputs.base_commit }}
 
     unittests-all-fast-opt:
         strategy:
@@ -81,52 +75,49 @@ jobs:
                 type: [fast, opt]
         runs-on: [self-hosted, linux, x64]
         if: github.event.pull_request.draft == false
-        container: ghcr.io/gem5/ubuntu-24.04_all-dependencies:latest
+        container: ghcr.io/gem5/ubuntu-26.04_all-dependencies:latest
         needs: [pre-commit] # only runs if pre-commit passes.
         timeout-minutes: 60
         steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v7
             - name: CI Unittests (${{ matrix.type }})
               working-directory: ${{ github.workspace }}
-              run: scons --no-compress-debug build/ALL/unittests.${{ matrix.type }} -j $(nproc)
+              run: scons build/ALL/unittests.${{ matrix.type }} -j $(nproc)
             - run: echo "This job's status is ${{ job.status }}."
 
     testlib-quick-matrix:
-        runs-on: ubuntu-24.04
+        runs-on: ubuntu-26.04
         if: github.event.pull_request.draft == false
     # In order to make sure the environment is exactly the same, we run in
     # the same container we use to build gem5 and run the testlib tests. This
-        container: ghcr.io/gem5/ubuntu-24.04_all-dependencies:latest
+        container: ghcr.io/gem5/ubuntu-26.04_all-dependencies:latest
         needs: [pre-commit]
         steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v7
             - name: Get directories for testlib-quick
               working-directory: ${{ github.workspace }}/tests
               id: dir-matrix
               run: |
-                  unset PREV
-                  echo "test-dirs-matrix=$(\
-                    ./main.py list gem5 \
-                    --suites \
-                    --exclude-tags gcn_gpu | \
-                    grep "$SUITEUID:" | \
-                    cut -d: -f2 | \
-                    cut -d/ -f 2- | \
-                    xargs dirname | \
-                    sort -u  | \
-                    while read x; do \
-                      if [ -z "${PREV}" ] || [ "$x" != "${PREV}/*" ]; then \
-                        PREV=$x; \
-                        echo $x; \
-                      fi; \
-                    done  | \
-                    jq -ncR '[inputs]'\
-                  )" >>$GITHUB_OUTPUT
+                  ./main.py list gem5 --suites -q > "$RUNNER_TEMP/test-suites"
+                  test_dirs=$(jq -Rsc '
+                    split("\n") |
+                    map(select(startswith("SuiteUID:")) |
+                        split(":")[1] | split("/")[1:-1] | join("/")) |
+                    unique |
+                    if length == 0 then error("No TestLib suites found") else . end
+                  ' "$RUNNER_TEMP/test-suites")
+                  echo "test-dirs-matrix=$test_dirs" >> "$GITHUB_OUTPUT"
 
             - name: Get the build targets for testlib-quick-gem5-builds
               working-directory: ${{ github.workspace }}/tests
               id: build-matrix
-              run: echo "build-matrix=$(./main.py list --build-targets --exclude-tags VEGA_X86 -q | jq -ncR '[inputs]')" >>$GITHUB_OUTPUT
+              run: |
+                  ./main.py list --build-targets -q > "$RUNNER_TEMP/build-targets"
+                  build_matrix=$(jq -Rsc '
+                    split("\n") | map(select(length > 0)) |
+                    if length == 0 then error("No TestLib build targets found") else . end
+                  ' "$RUNNER_TEMP/build-targets")
+                  echo "build-matrix=$build_matrix" >> "$GITHUB_OUTPUT"
 
         outputs:
             build-matrix: ${{ steps.build-matrix.outputs.build-matrix }}
@@ -139,103 +130,105 @@ jobs:
         # for compilation error to be exposed.
         runs-on: [self-hosted, linux, x64]
         if: github.event.pull_request.draft == false
-        container: ghcr.io/gem5/clang-version-19:latest
+        container: ghcr.io/gem5/clang-version-23:latest
         needs: [pre-commit]
         timeout-minutes: 90
         steps:
-            - uses: actions/checkout@v4
-            - name: Clang Compilation
-              working-directory: ${{ github.workspace }}
-              run: scons build/ALL/gem5.fast -j $(nproc)
+            - name: Repo checkout
+              uses: actions/checkout@v7
 
-    macos-compilation:
-        runs-on: macos-26
-        if: github.event.pull_request.draft == false
-        needs: [pre-commit, get-date]
-
-        strategy:
-            fail-fast: false
-            matrix:
-                type: [fast, opt]
-
-        steps:
-            - name: Checkout the gem5 repository
-              uses: actions/checkout@v4
-
-            - name: Install the gem5 dependencies
-              run: |
-                  brew update
-                  brew install \
-                    scons \
-                    python \
-                    pkg-config \
-                    protobuf \
-                    grpc \
-                    boost
-
-
-            - name: Restore macOS build/ALL cache
-              uses: actions/cache/restore@v4
+            # Use a run ID so both CI restores fall back to the latest
+            # matching cache published by Daily Tests.
+            - name: Clang compilation cache restoration
+              uses: actions/cache/restore@v6
               with:
                   path: build/ALL
-                  key: macos-all-gem5-${{ matrix.type }}-${{ needs.get-date.outputs.date }}
+                  key: clang-23-build-ALL-fast-${{ github.run_id }}
                   restore-keys: |
-                      macos-all-gem5-${{ matrix.type }}
+                      clang-23-build-ALL-fast-
 
-            - name: Compile gem5.${{ matrix.type }}
+            - name: Clang compilation
               working-directory: ${{ github.workspace }}
-              run: scons build/ALL/gem5.${{ matrix.type }} -j $(sysctl -n hw.ncpu)
-              timeout-minutes: 90
+              run: scons build/ALL/gem5.fast -j $(nproc)
 
     testlib-quick-gem5-builds:
         runs-on: [self-hosted, linux, x64]
         if: github.event.pull_request.draft == false
-        container: ghcr.io/gem5/ubuntu-24.04_all-dependencies:latest
-        needs: [pre-commit, testlib-quick-matrix, get-date]
+        container: ghcr.io/gem5/ubuntu-26.04_all-dependencies:latest
+        needs: [pre-commit, testlib-quick-matrix]
         strategy:
             matrix:
                 build-target: ${{ fromJson(needs.testlib-quick-matrix.outputs.build-matrix) }}
         steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v7
 
-            - name: Cache build/ALL
-              uses: actions/cache/restore@v4
+            - name: Restore build/ALL
+              uses: actions/cache/restore@v6
               if: ${{ endsWith(matrix.build-target, 'build/ALL/gem5.opt') }}
               with:
                   path: build/ALL
-                  key: testlib-build-all-${{ needs.get-date.outputs.date }}
+                  key: testlib-build-ALL-${{ github.run_id }}
                   restore-keys: |
-                      testlib-build-all
+                      testlib-build-ALL-
 
             - name: Build gem5
-              run: scons --no-compress-debug ${{ matrix.build-target }} -j $(nproc)
+              env:
+                  BUILD_TARGET: ${{ matrix.build-target }}
+              run: |
+                  build_dir=$(dirname "$BUILD_TARGET")
+                  build_config=$(basename "$build_dir")
+                  scons defconfig "$build_dir" "build_opts/$build_config"
+                  scons "$BUILD_TARGET" --linker=lld -j "$(nproc)"
 
             - name: Sanitize build-target for artifact name
               id: sanitize-build-target
               if: success() || failure()
               run: echo "sanitized-build-target=$(echo '${{ matrix.build-target }}' | sed 's/[\\|\.]/-/g' | sed 's/[\/|__w|gem5|build]//g')" >> $GITHUB_OUTPUT
 
-        # Upload the gem5 binary as an artifact.
-        # Note: the "achor.txt" file is a hack to make sure the paths are
-        # preserverd in the artifact. The upload-artifact action finds the
-        # closest common directory and uploads everything relative to that.
-        # E.g., if we upload "build/ARM/gem5.opt" and "build/RISCV/gem5.opt"
-        # Then upload-artifact will upload "ARM/gem5.opt" and "RISCV/gem5.opt",
-        # stripping the "build" directory. By adding the "anchor.txt" file, we
-        # ensure the "build" directory is preserved.
-            - run: echo "anchor" > anchor.txt
-            - uses: actions/upload-artifact@v4
+            - name: Prepare the Quick test executable
+              id: stage
+              env:
+                  BUILD_TARGET: ${{ matrix.build-target }}
+              run: |
+                  # Preserve the path TestLib expects without modifying the build.
+                  stage=$(mktemp -d "$RUNNER_TEMP/quick-exec.XXXXXXXX")
+                  target=$(realpath --relative-to=. "$BUILD_TARGET")
+                  case "$target" in
+                      build/*/gem5.*) ;;
+                      *) echo "Unexpected build target: $target" >&2; exit 1 ;;
+                  esac
+                  mkdir -p "$stage/$(dirname "$target")"
+                  objcopy --strip-debug "$BUILD_TARGET" "$stage/$target"
+                  test -s "$stage/$target"
+                  echo "dir=$stage" >> "$GITHUB_OUTPUT"
+
+                  # Anchor the full executable at the same path in its archive.
+                  echo "anchor" > anchor.txt
+
+            # Rebuilds replace both artifacts. Consumer-only reruns reuse them.
+            - name: Upload the full executable for debugging
+              uses: actions/upload-artifact@v7
               with:
                   name: ci-tests-${{ github.run_number }}-testlib-quick-all-gem5-builds-${{ steps.sanitize-build-target.outputs.sanitized-build-target }}
+                  overwrite: true
+                  if-no-files-found: error
                   path: |
-                      build/*/gem5.*
+                      ${{ matrix.build-target }}
                       anchor.txt
+
+            - name: Upload the Quick test executable
+              uses: actions/upload-artifact@v7
+              with:
+                  name: ci-tests-${{ github.run_number }}-testlib-quick-exec-${{ steps.sanitize-build-target.outputs.sanitized-build-target }}
+                  overwrite: true
+                  if-no-files-found: error
+                  path: ${{ steps.stage.outputs.dir }}
 
     testlib-quick-execution:
         name: quick-tests
         runs-on: [self-hosted, linux, x64]
         if: github.event.pull_request.draft == false
-        container: ghcr.io/gem5/ubuntu-24.04_all-dependencies:latest
+        container: ghcr.io/gem5/ubuntu-26.04_all-dependencies:latest
         needs: [pre-commit, testlib-quick-matrix, testlib-quick-gem5-builds]
         timeout-minutes: 360 # 6 hours
         strategy:
@@ -244,11 +237,11 @@ jobs:
                 test-dir: ${{ fromJson(needs.testlib-quick-matrix.outputs.test-dirs-matrix) }}
         steps:
         # Checkout the repository then download the gem5.opt artifact.
-            - uses: actions/checkout@v4
-            - uses: actions/download-artifact@v4
+            - uses: actions/checkout@v7
+            - uses: actions/download-artifact@v8
               name: Download gem5 artifacts
               with:
-                  pattern: ci-tests-${{ github.run_number }}-testlib-quick-all-gem5-builds*
+                  pattern: ci-tests-${{ github.run_number }}-testlib-quick-exec-*
                   merge-multiple: true
 
         # Check that the gem5.opt artifact exists and is executable.
@@ -262,7 +255,7 @@ jobs:
             - name: Run quick ${{ matrix.test-dir }} tests
               id: run-tests
               working-directory: ${{ github.workspace }}/tests
-              run: ./main.py run --skip-build --exclude-tags gcn_gpu ${{  matrix.test-dir }}
+              run: ./main.py run --skip-build -t $(nproc) ${{  matrix.test-dir }}
 
         # Get the basename of the matrix.test-dir path (to name the artifact).
             - name: Sanitize test-dir for artifact name
@@ -273,54 +266,20 @@ jobs:
         # Upload the tests/testing-results directory as an artifact.
             - name: Upload results
               if: success() || failure()
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   name: ci-tests-run-${{ github.run_number }}-attempt-${{ github.run_attempt }}-testlib-quick-${{ steps.sanitize-test-dir.outputs.sanitized-test-dir
                       }}-status-${{ steps.run-tests.outcome }}-output
                   path: tests/testing-results
                   retention-days: 30
 
-    gpu-tests:
-        runs-on: [self-hosted, linux, x64]
-        container: ghcr.io/gem5/gcn-gpu:latest
-        timeout-minutes: 180
-        needs: [pre-commit, get-date]
-        steps:
-            - uses: actions/checkout@v4
-
-            # Obtain the cache if available.
-            - name: Cache build/VEGA_X86
-              uses: actions/cache/restore@v4
-              with:
-                  path: build/VEGA_X86
-                  key: testlib-build-vega-${{ needs.get-date.outputs.date }}
-                  restore-keys: |
-                      testlib-build-vega
-
-            # Run the GPU tests.
-            - name: Run Testlib GPU Tests
-              id: run-tests
-              working-directory: ${{ github.workspace }}/tests
-              run: ./main.py run -j$(nproc) -t$(nproc) --host gcn_gpu
-
-            # Upload the tests/testing-results directory as an artifact.
-            - name: Upload results
-              if: success() || failure()
-              uses: actions/upload-artifact@v4
-              with:
-                  name: ci-tests-run-${{ github.run_number }}-attempt-${{ github.run_attempt }}-gpu-status-${{ steps.run-tests.outcome }}-output
-                  path: tests/testing-results
-
     ci-tests:
-    # It is 'testlib-quick' which needs to pass for the pull request to be
-    # merged. This job is a dummy job that depends on all the other jobs.
-        runs-on: ubuntu-24.04
+        # Branch protection requires this check on develop.
+        runs-on: ubuntu-26.04
         needs:
             - testlib-quick-execution
             - clang-fast-compilation
             - unittests-all-fast-opt
-            - macos-compilation
             - pre-commit
-            - gpu-tests
         steps:
             - run: echo "This job's status is ${{ job.status }}."

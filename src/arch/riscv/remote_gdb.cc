@@ -189,6 +189,10 @@ RemoteGDB::RemoteGDB(System *_system, ListenSocketConfig _listen_config)
     : BaseRemoteGDB(_system, _listen_config),
     regCache32(this), regCache64(this)
 {
+    setXferReadHandler("features",
+                       [this](const std::string &annex, std::string &output) {
+                           return getXferFeaturesRead(annex, output);
+                       });
 }
 
 RiscvType
@@ -224,8 +228,8 @@ RemoteGDB::acc(Addr va, size_t len)
         if (misa.rvs && pmode != PrivilegeMode::PRV_M &&
             satp.mode != AddrXlateMode::BARE) {
             Walker *walker = mmu->getDataWalker();
-            Fault fault = walker->startFunctional(
-                context(), paddr, logBytes, BaseMMU::Read);
+            Fault fault = walker->startFunctional(context(), paddr, logBytes,
+                                                  BaseMMU::Read, 0);
             if (fault != NoFault)
                 return false;
         }

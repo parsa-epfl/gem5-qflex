@@ -40,11 +40,12 @@ import copy
 import os
 import subprocess
 import sys
+from collections import deque
 
 from testlib.configuration import constants
 from testlib.helper import (
-    gcov_delete_files,
     log_call,
+    reset_gcov_counters,
     run_gcovr,
 )
 from testlib.suite import TestSuite
@@ -64,7 +65,7 @@ def gem5_verify_config(
     config_args,
     verifiers,
     gem5_args=tuple(),
-    fixtures=[],
+    fixtures=None,
     valid_isas=constants.supported_isas,
     valid_variants=constants.supported_variants,
     length=constants.supported_lengths[0],
@@ -100,6 +101,7 @@ def gem5_verify_config(
     :param uses_kvm: States if this verifier uses KVM. If so, the "kvm" tag
         will be included.
     """
+    fixtures = [] if fixtures is None else fixtures
     fixtures = list(fixtures)
     testsuites = []
 
@@ -155,6 +157,25 @@ def gem5_verify_config(
     return testsuites
 
 
+def _log_simulation_error(params, tempdir):
+    """Show the end of the redirected stderr without hiding the failure."""
+    filename = constants.gem5_simulation_stderr
+    try:
+        with open(
+            os.path.join(tempdir, filename), encoding="utf-8", errors="replace"
+        ) as stderr:
+            tail = "".join(deque(stderr, maxlen=50))
+    except OSError:
+        # gem5 may have exited before it redirected stderr.
+        return
+
+    if tail:
+        params.log.error(
+            f"{params.test.name} ({filename}, last 50 lines):\n"
+            f"{tail.rstrip()}"
+        )
+
+
 def _create_test_run_gem5(config, config_args, gem5_args):
     def test_run_gem5(params):
         """
@@ -191,12 +212,7 @@ def _create_test_run_gem5(config, config_args, gem5_args):
         test_threads = gem5_fixture.test_threads
 
         if gcov == "ind-test-and-gcov":
-            params.log.message(
-                "Now cleaning up gcda and .py.gcno files from previous runs "
-                "or the build process. In the directory "
-                f"{gem5_build_target_dir}."
-            )
-            gcov_delete_files(gem5_build_target_dir, "all")
+            reset_gcov_counters(gem5_build_target_dir)
 
         command = [
             gem5,
@@ -209,13 +225,17 @@ def _create_test_run_gem5(config, config_args, gem5_args):
         command.append(config)
         # Config_args should set up the program args.
         command.extend(config_args)
-        log_call(
-            params.log,
-            command,
-            time=params.time,
-            stdout=sys.stdout,
-            stderr=sys.stderr,
-        )
+        try:
+            log_call(
+                params.log,
+                command,
+                time=params.time,
+                stdout=sys.stdout,
+                stderr=sys.stderr,
+            )
+        except subprocess.CalledProcessError:
+            _log_simulation_error(params, tempdir)
+            raise
         if gcov == "ind-test-and-gcov":
             # run gcovr to get coverage metrics for each individual test
             run_gcovr(
